@@ -29,6 +29,8 @@ import {
   pollDeviceFlow,
   startDeviceFlow,
   startGoogleFlow, pollGoogleFlow,
+  startThunderbirdFlow, pollThunderbirdFlow,
+  THUNDERBIRD_OAUTH2_CLIENT_ID,
   cancelOAuthFlow,
   type OAuth2State,
 } from './oauth2.js'
@@ -147,6 +149,11 @@ export interface AccountCardData {
    */
   clientId?: string
   oauthProvider?: 'google' | 'microsoft'
+  /**
+   * Present only when the account signs in through the Thunderbird browser
+   * login; an absent value is the default device-code flow.
+   */
+  oauthFlow?: 'thunderbird'
   hasClientSecret?: boolean
   /**
    * The application the login falls back to when the account names none: the
@@ -223,6 +230,11 @@ export interface AccountCardInput {
   clientId?: string
   clientSecret?: string
   oauthProvider?: 'google' | 'microsoft'
+  /**
+   * 登录方式，三态契约：undefined = 本卡片没提供（保留已存的 oauthFlow 键），
+   * '' 或 'device' = 回到默认的设备码登录（删掉该键），'thunderbird' = 写入。
+   */
+  oauthFlow?: string
   /**
    * 发件显示名，三态契约同 clientId：undefined = 本卡片没提供（保留已存的
    * senderName 键），'' = 明确清除，非空 = 写入。只改收件人看到的名称，发件地址
@@ -308,7 +320,7 @@ function buildAccountCards(
   raw: Record<string, unknown>,
   defaultAccount: string | undefined,
   presets: Record<string, ServerPreset>,
-  tokens: (name: string, user: string,clientId?:string,provider?:'google'|'microsoft',secret?:string) => { state: OAuth2State; user?: string } = () => ({ state: 'none' }),
+  tokens: (name: string, user: string,clientId?:string,provider?:'google'|'microsoft',secret?:string,flow?:string) => { state: OAuth2State; user?: string } = () => ({ state: 'none' }),
 ): AccountCardData[] {
   const list: AccountCardData[] = []
   for (const [name, value] of Object.entries(raw)) {
@@ -335,13 +347,17 @@ function buildAccountCards(
     // in with the built-in one, and the card has to say which that is.
     const clientId = typeof account.clientId === 'string' ? account.clientId.trim() : ''
     const oauthProvider = account.oauthProvider === 'google' || account.oauthProvider === 'microsoft' ? account.oauthProvider : providerName === 'gmail' || imap.host.toLowerCase() === 'imap.gmail.com' ? 'google' : 'microsoft'
-    const oauthDefaultClientId = authKind === 'oauth2' && oauthProvider === 'microsoft' && clientId === '' ? OUTLOOK_OAUTH2_CLIENT_ID : ''
+    // Only `thunderbird` is carried; anything else is the default device-code login.
+    const oauthFlow = String(account.oauthFlow ?? '').trim().toLowerCase() === 'thunderbird' ? 'thunderbird' as const : undefined
+    const oauthDefaultClientId = authKind === 'oauth2' && oauthProvider === 'microsoft' && clientId === ''
+      ? (oauthFlow === 'thunderbird' ? THUNDERBIRD_OAUTH2_CLIENT_ID : OUTLOOK_OAUTH2_CLIENT_ID)
+      : ''
     // The display name and the login user are not secrets, so — like clientId —
     // the card hands them back for the editor to prefill. A separate login
     // password is a secret and only ever reported as a boolean.
     const senderName = typeof account.senderName === 'string' ? account.senderName.trim() : ''
     const authUser = typeof account.authUser === 'string' ? account.authUser.trim() : ''
-    const oauth = authKind === 'oauth2' ? tokens(name, user,clientId,oauthProvider,typeof account.clientSecret==='string'?account.clientSecret:undefined) : { state: 'none' as OAuth2State }
+    const oauth = authKind === 'oauth2' ? tokens(name, user,clientId,oauthProvider,typeof account.clientSecret==='string'?account.clientSecret:undefined,oauthFlow) : { state: 'none' as OAuth2State }
     list.push({
       proxyMode: account.proxy === 'direct' ? 'direct' : typeof account.proxy === 'string' && account.proxy.trim() !== '' ? 'custom' : 'inherit',
       hasProxy: typeof account.proxy === 'string' && account.proxy.trim() !== '' && account.proxy !== 'direct',
@@ -353,7 +369,9 @@ function buildAccountCards(
       user,
       hasPassword: typeof account.password === 'string' && account.password !== '' || typeof account.apiKey === 'string' && account.apiKey !== '',
       authKind,
-      oauthProvider,hasClientSecret: typeof account.clientSecret === 'string' && account.clientSecret !== '',
+      oauthProvider,
+      ...(oauthFlow !== undefined ? { oauthFlow } : {}),
+      hasClientSecret: typeof account.clientSecret === 'string' && account.clientSecret !== '',
       ...(pinned === 'oauth2' || pinned === 'password' ? { authKindDeclared: pinned } : {}),
       ...(clientId !== '' ? { clientId } : {}),
       ...(oauthDefaultClientId !== '' ? { oauthDefaultClientId } : {}),
@@ -466,7 +484,7 @@ function readAccountsDraft(
   text: string,
   presets: Record<string, ServerPreset>,
   rowDefault?: string,
-  tokens: (name: string, user: string,clientId?:string,provider?:'google'|'microsoft',secret?:string) => { state: OAuth2State; user?: string } = () => ({ state: 'none' }),
+  tokens: (name: string, user: string,clientId?:string,provider?:'google'|'microsoft',secret?:string,flow?:string) => { state: OAuth2State; user?: string } = () => ({ state: 'none' }),
 ): AccountsDraft {
   if (isBlankAccountsText(text)) {
     const { defaultAccount, error } = adjudicateAccounts({}, undefined, rowDefault)
@@ -498,11 +516,11 @@ function readAccountsDraft(
  */
 function tokenLookup() {
   const cache = new Map<string, { state: OAuth2State; user?: string }>()
-  return (name:string, user:string,clientId?:string,provider?:'google'|'microsoft',secret?:string) => {
-    const key = JSON.stringify([name,user,clientId,provider,secret])
+  return (name:string, user:string,clientId?:string,provider?:'google'|'microsoft',secret?:string,flow?:string) => {
+    const key = JSON.stringify([name,user,clientId,provider,secret,flow])
     const hit = cache.get(key)
     if (hit !== undefined) return hit
-    const fresh = oauth2StateOf(name, user,clientId,provider,secret)
+    const fresh = oauth2StateOf(name, user,clientId,provider,secret,flow as any)
     cache.set(key, fresh)
     return fresh
   }
@@ -694,6 +712,12 @@ function normalizeCardForYaml(
   if (card.authKind !== undefined) {
     const authKind = String(card.authKind).trim().toLowerCase()
     if (authKind !== '') out.authKind = authKind
+  }
+  // `device` is the default and is never written; only `thunderbird` is kept.
+  if (card.oauthFlow !== undefined) {
+    const flow = String(card.oauthFlow).trim().toLowerCase()
+    if (flow !== '' && flow !== 'device' && flow !== 'thunderbird') throw new Error('登录方式只能是 device 或 thunderbird')
+    if (flow === 'thunderbird') out.oauthFlow = flow
   }
   if (card.inboxFolder !== undefined) out.inboxFolder = card.inboxFolder
   if (card.senderName !== undefined) {
@@ -926,6 +950,12 @@ function serializeAccountsDraft(
     if (card.authKind !== undefined) {
       writeField(account, 'authKind', String(card.authKind).trim().toLowerCase())
     }
+    // Three states again: '' and `device` both take the key off (the default).
+    if (card.oauthFlow !== undefined) {
+      const flow = String(card.oauthFlow).trim().toLowerCase()
+      if (flow !== '' && flow !== 'device' && flow !== 'thunderbird') throw new Error('登录方式只能是 device 或 thunderbird')
+      writeField(account, 'oauthFlow', flow === 'thunderbird' ? 'thunderbird' : '')
+    }
     writeField(account, 'inboxFolder', card.inboxFolder)
     if (card.receiveProtocol !== undefined) {
       if (!['imap', 'pop3'].includes(card.receiveProtocol)) throw new Error('收信协议只能是 IMAP 或 POP3')
@@ -1126,7 +1156,7 @@ function withoutMappedAccountStorage(value: EmailSettingsValue): Record<string, 
   const section: Record<string, unknown> = { ...value }
   for (const key of ['accounts', 'accountsYaml', 'defaultAccount', 'provider', 'user', 'password',
     'authUser', 'authPassword', 'apiKey', 'senderName', 'clientId', 'clientSecret', 'oauthProvider',
-    'authKind', 'receiveProtocol', 'pop3', 'imap', 'smtp', 'inboxFolder']) delete section[key]
+    'oauthFlow', 'authKind', 'receiveProtocol', 'pop3', 'imap', 'smtp', 'inboxFolder']) delete section[key]
   return section
 }
 
@@ -1332,7 +1362,7 @@ export class EmailSettingsBackend {
       const lower = raw.toLowerCase()
       if (lower.includes('command failed') || lower.includes('authentication') || lower.includes('login')) {
         throw new Error(cfg.authKind === 'oauth2'
-          ? targetDescription + '（OAuth2）：邮箱登录失败：请在设置页重新完成设备码登录（' + raw + '）'
+          ? targetDescription + '（OAuth2）：邮箱登录失败：请在设置页重新完成' + (cfg.oauthFlow === 'thunderbird' ? 'Thunderbird 兼容登录' : '设备码登录') + '（' + raw + '）'
           : targetDescription + '：邮箱登录失败：请检查邮箱地址与授权码（' + raw + '）')
       }
       throw new Error(targetDescription + '：' + raw)
@@ -1382,11 +1412,15 @@ export class EmailSettingsBackend {
       const { name: account, cfg } = this.oauthAccount(name, 'oauthLogin')
       // Same verdict the card renders: a token belonging to a different
       // address is not a login for this account, so it starts a fresh flow.
-      const state = oauth2StateOf(account, cfg.user, cfg.clientId ?? '',cfg.oauthProvider,cfg.clientSecret)
+      const state = oauth2StateOf(account, cfg.user, cfg.clientId ?? '',cfg.oauthProvider,cfg.clientSecret,cfg.oauthFlow)
       if (state.state === 'logged-in'&&!force) return { ok: true, status: 'already' }
       if (cfg.oauthProvider === 'google') {
         const start = await startGoogleFlow(account,cfg,()=>{try{return this.oauthAccount(account,'Google sign-in').cfg}catch{return undefined}})
         return {ok:true,status:'pending',provider:'google',url:start.url,interval:2,expires_in:start.expiresIn}
+      }
+      if (cfg.oauthFlow === 'thunderbird') {
+        const start = await startThunderbirdFlow(account, cfg, () => { try { return this.oauthAccount(account, 'Thunderbird sign-in').cfg } catch { return undefined } })
+        return { ok: true, status: 'pending', provider: 'microsoft', url: start.url, interval: 2, expires_in: start.expiresIn }
       }
       const start = await startDeviceFlow(account, cfg)
       return {
@@ -1412,7 +1446,9 @@ export class EmailSettingsBackend {
   async oauthPoll(name: unknown): Promise<Record<string, unknown>> {
     try {
       const { name: account,cfg } = this.oauthAccount(name, 'oauthPoll')
-      const result = cfg.oauthProvider === 'google' ? pollGoogleFlow(account,cfg) : await pollDeviceFlow(account, cfg)
+      const result = cfg.oauthProvider === 'google'
+        ? pollGoogleFlow(account,cfg)
+        : cfg.oauthFlow === 'thunderbird' ? pollThunderbirdFlow(account, cfg) : await pollDeviceFlow(account, cfg)
       if (result.status === 'pending') return { ok: true, status: 'pending' }
       return { ok: true, status: 'ok', user: result.user }
     } catch (error) {
