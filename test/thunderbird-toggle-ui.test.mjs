@@ -59,7 +59,7 @@ test('OAuth 卡片的高级设置里有开关，默认关闭且高级区不展�
     const toggle = view.toggle()
     assert.ok(toggle, card.provider + ' 卡片有开关')
     assert.equal(toggle.props.checked, false)
-    assert.ok(view.text(view.advanced(), /仅当正常登录被学校或公司拦截/), '开关旁有警示')
+    assert.ok(view.text(view.advanced(), /仅当正常登录被所属组织拦截/), '开关旁有警示')
     assert.equal(view.advanced().props.open, false)
     const panel = view.panel()
     assert.equal(view.find(panel, n => n.type === 'select'), undefined, '登录面板没有下拉框')
