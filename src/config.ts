@@ -52,68 +52,21 @@ export const OUTLOOK_IMAP_HOST = 'outlook.office365.com'
 export const OUTLOOK_OAUTH2_CLIENT_ID = '15dcd5aa-00dd-487f-82d7-1d2b2c299e14'
 
 /**
- * Thunderbird's Google registration, copied verbatim from Mozilla's
- * `mailnews/base/src/OAuth2Providers.sys.mjs` (issuer `accounts.google.com`:
- * clientId, clientSecret, usePKCE true, useExternalBrowser true). It is a
- * Desktop-type ("installed application") client, so its secret is public by
- * design and Google accepts any loopback redirect for it; Thunderbird itself
- * redirects to the bare `http://127.0.0.1:<port>` origin.
- *
- * Only the opt-in `oauthFlow: thunderbird` of a Google account uses it, and
- * only while the account names no `clientId` of its own. The secret never
- * leaves the process except in the token requests to Google: it is not
- * written to the YAML, not reported on a settings card and not logged.
- */
-export const THUNDERBIRD_GOOGLE_CLIENT_ID = '406964657835-aq8lmia8j95dhl1a2bvharmfk3t1hgqj.apps.googleusercontent.com'
-export const THUNDERBIRD_GOOGLE_CLIENT_SECRET = 'kSmqreRr0qwBWJgbf5Y-PjSU'
-
-/**
- * The Google application one account signs in with. An explicit `clientId`
- * wins (with whatever secret the account names), exactly like the Microsoft
- * Thunderbird mode; without one, `oauthFlow: thunderbird` falls back to
- * Thunderbird's registration and its published secret. Idempotent, so it can
- * be applied to an already resolved account and to raw card values alike.
- */
-export function googleOAuthClientOf(cfg: { clientId?: string; clientSecret?: string; oauthFlow?: string }): { clientId: string; clientSecret: string } {
-  const thunderbird = cfg.oauthFlow === 'thunderbird'
-  const explicit = (cfg.clientId ?? '').trim()
-  const secret = cfg.clientSecret ?? ''
-  // No application of its own: Thunderbird's id always travels with
-  // Thunderbird's secret. A secret left in the account belongs to some other
-  // registration and must not be paired with Mozilla's id.
-  if (explicit === '') return thunderbird ? { clientId: THUNDERBIRD_GOOGLE_CLIENT_ID, clientSecret: THUNDERBIRD_GOOGLE_CLIENT_SECRET } : { clientId: '', clientSecret: secret }
-  return {
-    clientId: explicit,
-    clientSecret: secret !== '' ? secret : thunderbird && explicit === THUNDERBIRD_GOOGLE_CLIENT_ID ? THUNDERBIRD_GOOGLE_CLIENT_SECRET : '',
-  }
-}
-
-/**
  * How an account proves who it is. `password` covers every existing provider
  * (an app password / 授权码) and is the default, so nothing about them changes.
  */
 export type AuthKind = 'oauth2' | 'password'
 
-/**
- * Which application an OAuth2 account signs in through — an account-level
- * choice, because the same user often holds both a personal address (where the
- * normal login works) and a school or corporate mailbox whose administrator
- * only lets allow-listed mail clients through. The settings page exposes it as
- * an advanced opt-in switch, meant only for when the normal login is blocked.
- *
- *  - `device` (default): Microsoft — the plugin's own application with the
- *    device-code flow; Google — the browser login with the user's own Desktop
- *    app client.
- *  - `thunderbird`: the browser sign-in Thunderbird itself performs, reusing
- *    Mozilla's registration (`THUNDERBIRD_OAUTH2_CLIENT_ID` for Microsoft,
- *    `THUNDERBIRD_GOOGLE_CLIENT_ID` + secret for Google). Organisations that
- *    admit only approved mail applications often admit Thunderbird.
- *
- * The value only selects how the *first* login is obtained. A stored token is
- * bound to the application id that issued it, so switching this value or the
- * `clientId` invalidates the login on purpose and asks for one more sign-in.
- */
-export type OAuthFlow = 'device' | 'thunderbird'
+/** Outlook chooses device/browser; Gmail can opt into a bare loopback redirect. */
+export type OAuthFlow = 'device' | 'browser' | 'thunderbird'
+
+/** For Outlook, the old name is an alias for its existing registered-app browser flow. */
+export function accountOAuthFlow(value: unknown, provider: 'google' | 'microsoft' = 'microsoft'): OAuthFlow | undefined {
+  const method = typeof value === 'string' ? value.trim().toLowerCase() : ''
+  if (method === 'thunderbird') return provider === 'google' ? 'thunderbird' : 'browser'
+  if (method === 'browser' || method === 'device') return method
+  return undefined
+}
 
 export interface ImapConfig {
   host?: string
@@ -238,13 +191,7 @@ export interface AccountConfig {
   clientId?: string
   clientSecret?: string
   oauthProvider?: 'google' | 'microsoft'
-  /**
-   * Which browser login an OAuth2 account uses. Left unset, `device`: the
-   * plugin's own application. `thunderbird` switches to the browser sign-in
-   * Thunderbird performs with Mozilla's registration (Microsoft or Google),
-   * which is what an organisation that only admits allow-listed mail clients
-   * may accept. Meant only for when the normal login is blocked.
-   */
+  /** Outlook can inherit or override its sign-in method; Gmail selects its callback per account. */
   oauthFlow?: OAuthFlow
   /**
    * Escape hatch over the derived authentication scheme. Left unset, an account
@@ -258,6 +205,10 @@ export interface AccountConfig {
   authKind?: AuthKind
   imap?: ImapConfig
   smtp?: SmtpConfig
+  /** Save a copy through IMAP after SMTP succeeds. Off by default; many servers already save it. */
+  saveSent?: boolean
+  /** Existing Sent mailbox path. Empty discovers the server's \\Sent special-use mailbox. */
+  sentFolder?: string
   /**
    * Proxy every IMAP/SMTP connection of this account goes through, e.g.
    * `http://127.0.0.1:7897` or `socks5://127.0.0.1:1080`. Left empty, the
@@ -370,6 +321,8 @@ export function draftAttachmentLimit(configuredBytes: number, transport?: Resolv
 
 /** Fully resolved, validated configuration for one account. */
 export interface ResolvedEmailConfig {
+  saveSent: boolean
+  sentFolder?: string
   replyLocale?: string
   replyTimeZone?: string
   transport?: 'agentmail' | 'pop3'
@@ -396,7 +349,7 @@ export interface ResolvedEmailConfig {
   clientId?: string
   clientSecret?: string
   oauthProvider?: 'google' | 'microsoft'
-  /** Present only as `thunderbird`; the default device-code login stays implicit. */
+  /** Default sign-in stays implicit; see {@link OAuthFlow} for overrides. */
   oauthFlow?: OAuthFlow
   imap: ImapConfig & { host: string; port: number; secure: boolean }
   smtp: SmtpConfig & { host: string; port: number; secure: boolean }
@@ -623,6 +576,8 @@ export function resolveEmailSettings(config: EmailConfig | undefined, onlyAccoun
     authKind: raw.authKind,
     imap: raw.imap,
     smtp: raw.smtp,
+    saveSent: raw.saveSent,
+    sentFolder: raw.sentFolder,
     proxy: raw.proxy,
     inboxFolder: raw.inboxFolder,
     replyLocale: raw.replyLocale,
@@ -760,13 +715,20 @@ function resolveAccount(
   // Public settings persist the form's empty custom-server selection directly.
   // Normalize it like the legacy projection and YAML writer before preset lookup.
   const requested = (acc.provider === '' ? undefined : acc.provider) ?? (common.provider === '' ? undefined : common.provider)
+  const saveSent = acc.saveSent ?? common.saveSent ?? false
+  const rawSentFolder = acc.sentFolder ?? common.sentFolder
+  if (typeof saveSent !== 'boolean') throw new Error('saveSent 必须为布尔值')
+  if (rawSentFolder !== undefined && typeof rawSentFolder !== 'string') throw new Error('sentFolder 必须为文件夹路径文本')
+  const sentFolder = rawSentFolder?.trim() || undefined
+  if (sentFolder && (sentFolder.length > 1024 || /[\r\n\0]/.test(sentFolder))) throw new Error('sentFolder 路径无效')
   const preset = requested === undefined ? undefined : providers[requested]
   if (requested === 'agentmail' || requested === 'agentmail-eu') {
+    if (saveSent) throw new Error('AgentMail 由服务器保存发信记录，不支持 saveSent IMAP 副本')
     const user = String(acc.user ?? common.user ?? '').trim()
     const sharedApi = common.provider === requested
     const key = String(acc.password || acc.apiKey || (sharedApi ? common.password || common.apiKey : '') || (allowEnvPassword ? process.env.DSH_AGENTMAIL_API_KEY ?? '' : '')).trim()
     if (!/^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(user) || !key || key.length > 4096 || /[^\x21-\x7e]/.test(key)) throw new Error('AgentMail 账号需要有效邮箱地址和 API Key，请在「设置 → 邮件」补全后测试连接。')
-    return { transport: 'agentmail', apiBase: requested === 'agentmail-eu' ? 'https://api.agentmail.eu' : 'https://api.agentmail.to', user,
+    return { saveSent: false, transport: 'agentmail', apiBase: requested === 'agentmail-eu' ? 'https://api.agentmail.eu' : 'https://api.agentmail.to', user,
       senderName: '', authUser: user, authPassword: key, password: key, authKind: 'password',
       imap: { host: '', port: 993, secure: true }, smtp: { host: '', port: 465, secure: true }, inboxFolder: 'INBOX',
       ...(acc.replyLocale ?? common.replyLocale ? {replyLocale:acc.replyLocale ?? common.replyLocale}:{}),
@@ -807,6 +769,7 @@ function resolveAccount(
   }
   const problems: string[] = []
   const receiveProtocol = acc.receiveProtocol ?? common.receiveProtocol ?? 'imap'
+  if (saveSent && receiveProtocol === 'pop3') problems.push('POP3 不支持保存 IMAP 已发送副本；请关闭 saveSent 或切换 IMAP')
   if (!['imap', 'pop3'].includes(receiveProtocol)) problems.push('receiveProtocol 只能是 imap 或 pop3')
   const pop3Host = splitMailHost(merged.pop3?.host?.trim() || POP3_PRESETS[requested ?? ''] || '')
   const pop3 = { host: pop3Host.host,
@@ -823,16 +786,10 @@ function resolveAccount(
   const oauth2 = forcedAuthKind === 'password'
     ? false
     : forcedAuthKind === 'oauth2' || isOAuth2Account(requested, imap.host)
-  // The Thunderbird browser login borrows Mozilla's Microsoft registration, so
-  // it means nothing for a Google account and is refused rather than ignored.
-  const forcedOAuthFlow = String(acc.oauthFlow ?? common.oauthFlow ?? '').trim().toLowerCase()
-  if (forcedOAuthFlow !== '' && forcedOAuthFlow !== 'device' && forcedOAuthFlow !== 'thunderbird') {
-    problems.push(`账号 "${name}" 的 oauthFlow 只能是 device 或 thunderbird，当前是 "${forcedOAuthFlow}"`)
-  }
   const oauthProvider = acc.oauthProvider ?? common.oauthProvider ?? (requested === 'gmail' || imap.host?.toLowerCase() === 'imap.gmail.com' ? 'google' : 'microsoft')
-  // Both issuers know a Thunderbird mode: Microsoft borrows Mozilla's public
-  // client id, Google Mozilla's Desktop client id and secret.
-  const thunderbirdFlow = oauth2 && forcedOAuthFlow === 'thunderbird'
+  const flowSetting = String(acc.oauthFlow ?? common.oauthFlow ?? '').trim()
+  const flow = accountOAuthFlow(flowSetting, oauthProvider)
+  if (flowSetting && !flow) problems.push(`账号 "${name}" 的 oauthFlow 只能是 device、browser 或 thunderbird`)
   // An OAuth2 account has no password on purpose: its credential is the token
   // in the OAuth2 store, and requiring a password would demand a secret
   // Microsoft no longer accepts for Exchange Online.
@@ -876,18 +833,15 @@ function resolveAccount(
   if (problems.length > 0) {
     throw new Error(`邮件账号配置不完整：${problems.join('；')}。请在「设置 → 邮件」补全对应账号，再点击「测试连接」。修改会自动保存并立即生效。`)
   }
-  let clientId = (acc.clientId ?? common.clientId ?? '').trim()
+  const clientId = (acc.clientId ?? common.clientId ?? '').trim()
   if (!['google','microsoft'].includes(oauthProvider)) throw new Error('oauthProvider 只能是 google 或 microsoft')
   // Application secrets belong to one registration; a different account-level
   // client ID must not silently inherit the shared registration's secret.
-  let clientSecret = acc.clientSecret ?? (acc.clientId && acc.clientId.trim() !== (common.clientId ?? '').trim() ? '' : common.clientSecret ?? '')
-  // A Google account in Thunderbird mode without an application of its own
-  // signs in with Thunderbird's Google registration (see googleOAuthClientOf).
-  if (oauth2 && oauthProvider === 'google' && thunderbirdFlow) {
-    ({ clientId, clientSecret } = googleOAuthClientOf({ clientId, clientSecret, oauthFlow: 'thunderbird' }))
-  }
+  const clientSecret = acc.clientSecret ?? (acc.clientId && acc.clientId.trim() !== (common.clientId ?? '').trim() ? '' : common.clientSecret ?? '')
   return {
     ...(receiveProtocol === 'pop3' ? { transport: 'pop3' as const, pop3 } : {}),
+    saveSent,
+    ...(sentFolder ? { sentFolder } : {}),
     user,
     senderName,
     // OAuth2 logs in with the token's own account, so the alias login pair only
@@ -900,7 +854,9 @@ function resolveAccount(
     authKind: oauth2 ? 'oauth2' : 'password',
     ...(clientId !== '' ? { clientId } : {}),
     ...(oauth2 ? { oauthProvider, ...(clientSecret ? { clientSecret } : {}) } : {}),
-    ...(thunderbirdFlow ? { oauthFlow: 'thunderbird' as const } : {}),
+    ...(oauth2 && ((oauthProvider === 'microsoft' && flow === 'browser')
+      || (oauthProvider === 'google' && accountOAuthFlow(acc.oauthFlow, 'google') === 'thunderbird'))
+      ? { oauthFlow: oauthProvider === 'google' ? 'thunderbird' as const : 'browser' as const } : {}),
     ...(proxyValue !== '' ? { proxy: proxyValue } : {}),
     imap: { ...imap, host: imap.host!, port: imap.port!, secure: imap.secure! },
     smtp: { ...smtp, host: smtp.host ?? '', port: smtp.port ?? 465, secure: smtp.secure ?? true },

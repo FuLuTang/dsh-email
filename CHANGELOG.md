@@ -1,17 +1,41 @@
 # 更新记录
 
-## 未发布 / Unreleased
+## 1.1.1-fork.1
 
-- **Thunderbird 兼容模式改为高级设置里的开关，并支持 Gmail**：OAuth2 登录面板不再有「登录方式」下拉；Outlook 与 Gmail 卡片的「高级设置」里新增「Thunderbird 兼容模式」开关（已开启时高级设置默认展开），并提示仅当正常登录被学校或公司拦截时才开启、可能违反服务商条款且随时可能失效。Gmail 开启后使用 Mozilla 为 Thunderbird 注册的 Google 桌面应用客户端（授权码 + PKCE，回调 `http://127.0.0.1:<端口>`），无需自建客户端；账号自填的客户端 ID 仍然优先。两种令牌互不通用，切换后需重新登录；内置客户端密钥不写入 YAML、不在卡片回显。
-- **Outlook「Thunderbird 兼容」登录模式**：账号新增 `oauthFlow: thunderbird`，复刻 Thunderbird 的浏览器授权 + 本机回环回调，使用 Mozilla 注册的公共客户端 ID `9e5f94bc-e8a4-4e73-b8be-63364c29d753`，用于限制用户只能同意已验证发布者或管理员预先批准应用的 Microsoft 365 租户；默认 `device` 设备码模式完全不变。同意页将显示 Thunderbird，详见 [docs/USAGE.md](docs/USAGE.md)。
-- **Thunderbird 兼容模式改用 `http://localhost:<端口>` 回调**：与 Thunderbird 及 Mozilla 的应用注册完全一致（微软对 localhost 重定向忽略端口）。插件在同一端口同时监听 `127.0.0.1` 与 `::1`，浏览器把 `localhost` 解析到哪一个都能收到回调；本机没有 IPv6 时自动只用 IPv4，不会监听 `0.0.0.0` / `::`，回调只接受 `localhost` / `127.0.0.1` / `[::1]` 的 Host 头。Google 登录按官方建议保持 `http://127.0.0.1:<端口>`。
-- **粘贴回调地址**：浏览器不在 DSH 本机时，授权后把地址栏完整地址粘贴到登录面板即可完成 Thunderbird 兼容与 Google 浏览器登录；按 `state` 校验、在进程内兑换，不再经回环 HTTP 重放（不受 `HTTP_PROXY` 影响）；地址不对 / `state` 不匹配 / 缺授权码时就地提示并保持等待。
-- **浏览器登录修复**：两种浏览器登录改用同一套回环骨架；登录中切回设备码或改应用 ID / 服务商时取消进行中的流程，回调不再覆盖新方式的令牌；`dispose` 同时取消正在开端口的登录；令牌兑换流式读取并限长、网络错误附脱敏原因；流程结束后不再保留代理凭据；更正 `AADSTS7000218` / `AADSTS50011` 提示；待授权文案不再声称会自动打开浏览器，切换登录方式后显示不再跳回。
-- **Thunderbird compatibility mode is now a switch in Advanced settings, and also covers Gmail**: the OAuth2 sign-in panel no longer has a "Sign-in method" dropdown; Outlook and Gmail cards get a "Thunderbird compatibility mode" switch under Advanced settings (which open by default while it is on), with a note to turn it on only when the normal sign-in is blocked by a school or company, as it may violate the provider's terms and can stop working at any time. For Gmail it uses the Google desktop-app client Mozilla registered for Thunderbird (authorization code + PKCE, redirect `http://127.0.0.1:<port>`), so no client of your own is needed; a client ID set on the account still takes precedence. The two kinds of token are not interchangeable, so switching requires a new sign-in; the built-in client secret is never written to YAML or shown on a card.
-- **Optional Thunderbird-compatible Outlook sign-in**: accounts accept `oauthFlow: thunderbird`, reproducing Thunderbird's browser authorization with a `localhost` loopback redirect and Mozilla's public client id, for Microsoft 365 tenants that only let users consent to verified-publisher or admin-approved apps. The default `device` flow is unchanged; the consent screen names Thunderbird. See [docs/USAGE.en.md](docs/USAGE.en.md).
-- **Thunderbird compatibility mode now redirects to `http://localhost:<port>`**, the same form as Thunderbird and Mozilla's registration (Microsoft ignores the port for localhost redirects). The plugin listens on both `127.0.0.1` and `::1` with one port so either resolution of `localhost` works, falls back to IPv4 alone when IPv6 is unavailable, never binds a wildcard address, and accepts only `localhost` / `127.0.0.1` / `[::1]` Host headers. The Google sign-in keeps `http://127.0.0.1:<port>`, as Google's native-app guide recommends.
-- **Paste the callback address**: when the browser runs on another machine, paste the full address from its address bar into the sign-in panel to finish a Thunderbird-compatible or Google browser sign-in. It is checked by `state` and redeemed in-process instead of being replayed over loopback HTTP (so `HTTP_PROXY` no longer interferes); a wrong address, mismatched `state` or missing code is reported inline while the sign-in keeps waiting.
-- **Browser sign-in fixes**: both browser logins now share one loopback implementation; switching back to the device code or changing the application ID / issuer cancels the running flow, so a late callback can no longer overwrite the new method's token; `dispose` also cancels logins still opening their port; the token exchange is streamed and size-capped, and network errors carry a redacted reason; finished flows no longer keep proxy credentials; corrected `AADSTS7000218` / `AADSTS50011` guidance; the pending text no longer claims a browser opens by itself, and the sign-in method no longer jumps back after switching.
+- 合并上游 1.1.1。Gmail 账号可选用 Thunderbird 兼容的根路径回环地址（默认关闭），仍须使用你或单位登记并批准的 Google 桌面应用。Outlook 沿用上游的设备码与自有应用浏览器登录，不再内置旧 fork 的 Thunderbird 注册。
+- Merge upstream 1.1.1. Gmail accounts can opt into a Thunderbird-compatible root loopback URL using a Google desktop app registered and approved by you or your organization. Outlook keeps upstream device-code and registered-app browser sign-in. The old fork's Thunderbird registrations are not bundled.
+
+## 1.1.1 (2026-12-02)
+
+- 最低 Harness 版本声明放宽到 `>=0.2.2-rc.1`：`0.2.2-rc.1` 与 `0.2.2-rc.3` 之间本插件用到的宿主 API 没有破坏性变化，`0.2.2-rc.3` 新增的 UI 原语本就是可选加载并自带兜底。运行时代码、业务逻辑、配置结构与交互均未改动。
+- Relax the minimum Harness declaration to `>=0.2.2-rc.1`: no host API used by this plugin changed in a breaking way between `0.2.2-rc.1` and `0.2.2-rc.3`, and the UI primitives introduced in `0.2.2-rc.3` were already optional with bundled fallbacks. Runtime code, business logic, configuration structure and interactions are unchanged.
+
+## 1.1.0 (2026-12-02)
+
+- Outlook 新增使用自有桌面应用的浏览器登录。每个账号可继承全局登录方式，或明确选用设备码或浏览器。
+- 新的 Microsoft 登录会先验证目标邮箱的访问权限，再保存授权。Google 继续使用用户自己的桌面客户端，并验证邮箱地址。
+- Outlook 与 Gmail 的浏览器登录支持在 DSH 运行于另一台机器时，将授权后的回调地址粘贴到设置页。
+
+- Sign in to Outlook in a browser with your own registered desktop app. Each account can follow the global sign-in setting or explicitly use a device code or a browser.
+- Microsoft sign-in checks access to the selected mailbox before saving the authorization. Gmail uses your own desktop client and verifies the signed-in address.
+- When DSH runs on another machine, paste the browser callback URL into settings to finish Outlook or Gmail sign-in.
+
+## 1.0.4 (2026-11-30)
+
+- 更新页使用与安装包一致的版本号，Suite 用户也可看到正确的邮件版本。发布流程会先重建客户端并核对产物。
+- Align the update panel with the installed package version, including in Suite. Rebuild and verify the browser bundle before packing.
+
+## 1.0.3 (2026-11-30)
+
+- 附件上传结果不确定时刷新草稿编辑器，恢复服务端已提交的附件与版本号，便于用户核对后手动重试；不自动重发上传请求。
+- Refresh the draft editor after an ambiguous attachment upload, restoring files and the server revision for review before a deliberate retry. Never retry uploads automatically.
+
+## 1.0.2 (2026-11-30)
+
+- 账号高级设置新增可选的 IMAP「已发送」副本。默认沿用服务器行为；开启后使用同一份 MIME 和 Message-ID 保存副本，并检查已有记录。SMTP 提交成功后，即使副本保存失败也保留发送回执，单独提示，不自动重发。修复 #70 所述缺少客户端存档能力。
+- 写邮件时，检查发送预览与添加附件会自动保存当前编辑，不再要求先手动保存；仍需核对预览并确认发送。保存冲突和上传失败保留编辑及已确认上传的附件。
+- Add optional per-account IMAP Sent copies with matching MIME / Message-ID and an existing-copy check. SMTP success remains final if archiving fails; show a separate warning and never resend automatically (#70).
+- Automatically save composer edits before review or attachment upload, retaining explicit final confirmation and conflict / partial-upload recovery.
 
 ## 1.0.1 (2026-11-28)
 

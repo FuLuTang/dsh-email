@@ -47,12 +47,33 @@ test('Google 回调保持 127.0.0.1：只监听 IPv4，Host 只认 127.0.0.1:端
  assert.equal(await open('127.0.0.1',port),false)
 })
 
+test('Gmail root callback uses the exact configured registration, with tokens portable across redirect formats only', async t => {
+ const s=setup(t), compatibility={...cfg,oauthFlow:'thunderbird'};
+ const start=await s.auth.start('gmail',compatibility), authorization=new URL(start.url);
+ const redirect=authorization.searchParams.get('redirect_uri');
+ assert.match(redirect,/^http:\/\/127\.0\.0\.1:\d+$/);
+ assert.equal(authorization.searchParams.get('client_id'),cfg.clientId);
+ assert.equal(authorization.searchParams.has('client_secret'),false);
+ const pasted=callback(start).href;
+ assert.equal((await s.auth.submitCallback('gmail',cfg,pasted)).ok,false);
+ assert.equal((await s.auth.submitCallback('gmail',compatibility,pasted)).ok,true);
+ assert.equal(s.calls[0].params.get('redirect_uri'),redirect);
+ assert.equal(s.calls[0].params.get('client_id'),cfg.clientId);
+ assert.equal(s.calls[0].params.get('client_secret'),cfg.clientSecret);
+ assert.equal(await s.auth.accessToken('gmail',cfg),'synthetic-access');
+ assert.equal(s.auth.state('gmail',compatibility).state,'logged-in');
+ assert.equal(s.auth.state('gmail',{...compatibility,clientId:undefined}).state,'none');
+ await assert.rejects(s.auth.accessToken('gmail',{...compatibility,clientId:'another.apps.googleusercontent.com'}),/Sign in/);
+ assert.equal(s.calls.length,2);
+})
+
 test('mailbox mismatch, missing Gmail permission, configuration changes and logout cannot store a login',async t=>{
- for(const reason of ['identity','scope','config','cancel']){
+ for(const reason of ['identity','scope','config','mode','cancel']){
   let current=cfg
   const s=setup(t,call=>call.url===GOOGLE_TOKEN_URL?json({access_token:'hidden-access',refresh_token:'hidden-refresh',scope:reason==='scope'?'openid email':GOOGLE_MAIL_SCOPE,expires_in:3600}):json({email:reason==='identity'?'other@gmail.com':cfg.user,email_verified:true}))
   const start=await s.auth.start('gmail',cfg,()=>current)
-  if(reason==='config')current={...cfg,user:'changed@gmail.com'}
+   if(reason==='config')current={...cfg,user:'changed@gmail.com'}
+   if(reason==='mode')current={...cfg,oauthFlow:'thunderbird'}
   if(reason==='cancel'){s.auth.cancel('gmail');await assert.rejects(fetch(callback(start)));continue}
   const response=await fetch(callback(start));assert.equal(response.status,400);assert.doesNotMatch(await response.text(),/hidden-access|hidden-refresh|synthetic-authorization-code/)
   assert.deepEqual(s.store().accounts,{})
