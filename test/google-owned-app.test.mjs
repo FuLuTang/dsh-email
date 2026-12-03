@@ -10,16 +10,23 @@ function account(shared, local) {
   return resolveEmailSettings({ ...shared, accounts: { work: { provider:'gmail', authKind:'oauth2', user, ...local } } }).accounts.get('work')
 }
 
-test('Google always requires the configured desktop app, including in compatibility mode', async t => {
+test('Google needs its own desktop app except in compatibility mode, which uses Mozilla\'s', async t => {
   const auth=new GoogleOAuth({ read:()=>store, write:()=>assert.fail('no token expected') })
   t.after(()=>auth.dispose())
-  for (const oauthFlow of [undefined,'browser','thunderbird']) {
+  for (const oauthFlow of [undefined,'browser']) {
     const row=account({}, {oauthFlow})
     assert.equal(row.clientId,undefined)
     assert.equal(row.clientSecret,undefined)
-    assert.equal(row.oauthFlow,oauthFlow === 'thunderbird' ? 'thunderbird' : undefined)
+    assert.equal(row.oauthFlow,undefined)
     await assert.rejects(auth.start('work',row),/Google Desktop app client ID/)
   }
+  // 兼容模式：没有自有 clientId 时用 Mozilla 的 Google 注册（ID 与配套 secret）。
+  const tb=account({}, {oauthFlow:'thunderbird'})
+  assert.equal(tb.oauthFlow,'thunderbird')
+  assert.equal(tb.clientId,'406964657835-aq8lmia8j95dhl1a2bvharmfk3t1hgqj.apps.googleusercontent.com')
+  assert.equal(tb.clientSecret,'kSmqreRr0qwBWJgbf5Y-PjSU')
+  const start=await auth.start('work',tb)
+  assert.match(new URL(start.url).searchParams.get('client_id'),/^406964657835-/)
 })
 
 test('browser sign-in uses the configured Google registration and fixed Google callback', async t => {

@@ -208,7 +208,7 @@ Security & privacy guarantees:
 | `accounts` | — | Named account map; account-level fields override top-level shorthand |
 | `accountsYaml` | — | YAML text of the account map, written by the settings-page card editor; overrides `accounts` when non-empty |
 | `clientId` | built-in community app (below) | Application (client) ID for OAuth2 accounts: empty uses the plugin's built-in public client, a value overrides it (account-level also overrides the top-level shorthand) |
-| `oauthFlow` | Default sign-in | Outlook accounts can inherit the global method or explicitly set `device` or `browser`. Gmail OAuth accounts can set `thunderbird` per account to use a root loopback URL. |
+| `oauthFlow` | Default sign-in | Sign-in method for OAuth2 accounts. Outlook can inherit the global method or explicitly set `device` (device code) or `browser` (your own registered and approved browser app); Outlook and Gmail can both set `thunderbird` (Thunderbird compatibility mode, borrowing Mozilla's application identity — use it only when the normal sign-in is blocked by your organisation, see below). |
 | `authKind` | derived from provider | Authentication method override: `oauth2` / `password`. When omitted, derived from provider and IMAP host; hybrid or on-premises tenants that still accept app passwords for Exchange Online can pin `password`. The card's "Authentication method" selector writes this key |
 | `serverPresets` | — | YAML text of custom provider presets (key = preset name, value has optional `label` + `imap`/`smtp`); endpoints only, no credentials. The settings-page dropdown lists preset names and pre-fills endpoints into account cards; editing a preset does not reconnect established connections |
 | `defaultAccount` | auto (single account) | Account used when the `account` argument is omitted (required for multi-account) |
@@ -286,17 +286,40 @@ In **Email → Accounts → Edit → Advanced**, set **Outlook sign-in method** 
 
 Sign in with the account that can access the configured mailbox. The plugin verifies mailbox access with a TLS-protected Exchange IMAP authentication before saving a new Microsoft login. The check does not open a folder or send mail. If DSH is running on another machine, paste the complete browser redirect address into the waiting sign-in panel.
 
-Outlook accounts set to `oauthFlow: thunderbird` in the old fork still select browser sign-in, but the Thunderbird registration is no longer bundled. Enter an app ID registered and approved for this plugin by you or your organization and sign in again. Older browser tokens without the mailbox verification marker are not accepted.
+**Use global setting** follows future changes to the global method. **Device code** or **Browser sign-in** explicitly overrides it for that account. Gmail defaults to your own Google Desktop registration (redirect `http://127.0.0.1:<port>/oauth/google/callback`) and verifies the address returned by Google. [Microsoft Exchange OAuth](https://learn.microsoft.com/en-us/exchange/client-developer/legacy-protocols/how-to-authenticate-an-imap-pop-smtp-application-by-using-oauth)
 
-**Use global setting** follows future changes to the global method. **Device code** or **Browser sign-in** explicitly overrides it for that account. Gmail uses its own Google Desktop OAuth registration and verifies the address returned by Google. [Microsoft Exchange OAuth](https://learn.microsoft.com/en-us/exchange/client-developer/legacy-protocols/how-to-authenticate-an-imap-pop-smtp-application-by-using-oauth)
+That selector shares the account's `oauthFlow` with Thunderbird compatibility mode: while compatibility mode is on, the selector is hidden (compatibility mode takes precedence) and it reappears when you turn compatibility mode off.
 
-### Gmail loopback compatibility mode
+### Thunderbird compatibility mode (only when the normal sign-in is blocked)
 
-Gmail OAuth sign-in defaults to `http://127.0.0.1:<port>/oauth/google/callback`. If your Google desktop app needs a root loopback URL, enable **Thunderbird compatibility mode** in that Gmail account's advanced settings to use `http://127.0.0.1:<port>`. This changes only the redirect URL for new sign-ins. You still need a Google desktop app client ID registered and approved by you or your organization (and its secret, if issued). The mode does not change your organization's authorization requirements. Changing the redirect format keeps existing tokens for the same mailbox and client usable. Gmail tokens issued to the old fork's bundled Thunderbird app cannot be transferred to another client; sign in again with your own app.
+**What it is and when to use it**: some schools and companies only let users consent to applications from verified publishers or applications an administrator approved in advance; the normal sign-in then says it needs administrator approval or that the app is not authorized. Thunderbird is often already allow-listed, so the plugin can reuse the OAuth clients Mozilla registered for Thunderbird: Microsoft's public client for Outlook, Mozilla's Google desktop registration for Gmail. **Turn it on only when the normal sign-in is blocked.** Leave it off when the normal sign-in works: it borrows Mozilla's application identity, may violate the provider's terms, and can stop working at any time. It does not change your organisation's authorization policy — the organisation still has to allow Thunderbird.
+
+**Where the switch is**: Settings → Mail (dsh-email) → the Outlook or Gmail account card → expand **Advanced settings** → check **Thunderbird compatibility mode**. It is off by default and only appears on OAuth2 cards; while it is on, that card's advanced settings open by default and the sign-in panel shows "Using Thunderbird compatibility mode (can be turned off in Advanced settings)". In YAML, set `oauthFlow: thunderbird` on the account (or at the top level as the default for every account); turning it off removes the key (when the global default is already compatibility mode, the card writes `device` to actually turn it off for that account).
+
+**Outlook accounts**:
+
+1. You do not need your own application (client) ID and do not have to register an app: the plugin uses Mozilla's public Thunderbird client (`9e5f94bc-e8a4-4e73-b8be-63364c29d753`) and the consent page names **Thunderbird**.
+2. Click **Sign in with a browser (Thunderbird-compatible)**; the panel shows a Microsoft authorization link. Complete the browser sign-in and consent to the **Exchange Online** delegated permissions `IMAP.AccessAsUser.All`, `SMTP.Send` and `offline_access` (`offline_access` is what renews the token).
+3. The redirect is `http://localhost:<random port>` (as Thunderbird uses). When the browser runs on the same machine as DSH the panel updates by itself; when it runs elsewhere, paste the full address from the browser's address bar into the panel and click **Submit callback address**.
+4. The organisation must still allow the Thunderbird application; some tenants also need an administrator's approval and the mailbox's IMAP / SMTP AUTH enabled — the same requirements as device-code sign-in.
+
+**Gmail accounts**:
+
+1. With it on you do not need your own Google client ID: the plugin uses the Google desktop app Mozilla registered for Thunderbird (with the client secret published in Mozilla's source) through authorization code + PKCE, and the consent page again names **Thunderbird**.
+2. Your Google account has to consent to Gmail mail access (`https://mail.google.com/`, plus `openid` / `email` to verify the address). If your organisation allow-lists third-party apps, Thunderbird has to be allowed.
+3. The redirect is `http://127.0.0.1:<random port>` (Thunderbird's root path, not `/oauth/google/callback`); pasting the callback address also works when the browser runs elsewhere.
+4. With it off, Gmail still needs your own Google desktop app client ID (and its secret, if the registration issued one).
+
+**Shared caveats**:
+
+- **Sign-in happens in a browser**: the browser must reach `login.microsoftonline.com` / `accounts.google.com` directly. An account `proxy` applies only to the plugin's own connections, **not to the browser**; if you can only reach the internet through a proxy, the browser itself must be able to load the sign-in page.
+- **Sign in again after switching**: a token is bound to the application ID that issued it. Switching compatibility mode or changing `clientId` invalidates the existing login and asks for one more authorization.
+- **Accounts from the old fork**: an account that already has `oauthFlow: thunderbird` works in this mode, but tokens issued by the old fork's bundled application are bound to that app and still need one fresh sign-in.
+- The mode changes only the sign-in method, not the IMAP / SMTP endpoints or where tokens are stored; tokens still go to the same `oauth2-tokens.json`.
 
 ## Known limitations
 
-- **OAuth2 supports Outlook / Exchange Online and Gmail**: Outlook device-code sign-in can use the bundled community application; Outlook browser sign-in and Gmail use your own approved desktop app. App passwords remain available where your account policy allows them.
+- **OAuth2 supports Outlook / Exchange Online and Gmail**: Outlook can use the bundled community application (device code) or your own registered browser app; Gmail defaults to your own Google Desktop app. Both can enable Thunderbird compatibility mode when the normal sign-in is blocked (borrowing Mozilla's registrations, no application ID of your own needed), but the organisation still has to allow Thunderbird. App passwords remain available where your account policy allows them.
 - **Search match counts**. With `searchSource: "server"`, `count` is the server's candidate count. Every displayed message is verified against its envelope. `hasMore: true` confirms a match beyond the page. `hasMore: false` means all candidates were checked. The field is omitted if verification reached its limit before finding another match. The body fallback checks up to `bodySearchLimit` recent messages and reports its coverage in `bodyScan`.
 - **Body search**: the server side only searches subject / from / to / cc. Most servers (e.g. QQ) have unreliable IMAP `TEXT` / `HEADER` search, so with no results it falls back to a body scan of the most recent `bodySearchLimit` messages (slower; disable with `bodySearchFallback`).
 - **Attachments**: inline images aren't downloadable separately yet; a failed attachment match errors instead of downloading the wrong file (safe default).

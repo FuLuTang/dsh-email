@@ -143,12 +143,17 @@ for (const global of ['device', 'browser']) {
   }
 }
 
-test('preview settings request browser sign-in but supply no implicit registration', t => {
+test('preview settings keep the Thunderbird method distinct and supply no implicit client id', t => {
   isolateHome(t)
   const row = resolveEmailSettings({ oauthFlow:'thunderbird',
     accountsYaml:'work: {provider: outlook, user: work@example.test}\n' }).accounts.get('work')
-  assert.equal(row.oauthFlow,'browser')
+  // Thunderbird 有自己的公共客户端 ID，账号里仍然没有显式 clientId。
+  assert.equal(row.oauthFlow,'thunderbird')
   assert.equal(row.clientId,undefined)
+  const browser = resolveEmailSettings({ oauthFlow:'browser',
+    accountsYaml:'work: {provider: outlook, user: work@example.test}\n' }).accounts.get('work')
+  assert.equal(browser.oauthFlow,'browser')
+  assert.equal(browser.clientId,undefined)
 })
 test('unknown methods are rejected by settings and runtime', async t => {
   const {post}=mount(t,{config:{}})
@@ -174,7 +179,8 @@ test('Gmail root callback is opt-in per account and round-trips through settings
     assert.equal((await current()).oauthFlow, choice || undefined)
     assert.equal((await current()).oauthFlowSetting, choice || undefined)
     const resolved = resolveEmailSettings({ ...config, accountsYaml:stored.accountsYaml }).accounts.get('work')
-    assert.equal(resolved.oauthFlow, choice || undefined)
+    // 空串在解析层表示「继承」：这里全局 oauthFlow 就是 thunderbird，所以仍然是 thunderbird。
+    assert.equal(resolved.oauthFlow, 'thunderbird')
     assert.equal(resolved.clientId, 'work.apps.googleusercontent.com')
   }
 })

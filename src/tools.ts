@@ -331,9 +331,11 @@ export function buildEmailTools(runtime: Pick<EmailRuntime, 'getPool' | 'getEffe
                 ok: true,
                 detail: loggedIn
                   ? base + ' / OAuth2 已登录' + (state.user !== undefined ? '（' + state.user + '）' : '')
-                  : base + ' / OAuth2 ' + (account.oauthFlow === 'browser'
-                    ? '尚未登录：请先在设置页用浏览器完成 Outlook 登录'
-                    : account.oauthProvider === 'google' ? '尚未登录：请先在设置页完成 Google 登录' : NOT_LOGGED_IN_MESSAGE),
+                  : base + ' / OAuth2 ' + (account.oauthFlow === 'thunderbird'
+                    ? '尚未登录：请先在设置页用浏览器完成 Thunderbird 兼容模式登录'
+                    : account.oauthFlow === 'browser'
+                      ? '尚未登录：请先在设置页用浏览器完成 Outlook 登录'
+                      : account.oauthProvider === 'google' ? '尚未登录：请先在设置页完成 Google 登录' : NOT_LOGGED_IN_MESSAGE),
               })
               continue
             }

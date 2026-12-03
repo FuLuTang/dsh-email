@@ -348,8 +348,9 @@ export declare class EmailSettingsBackend {
     private oauthCurrent;
     /**
      * Start (or report) the login of one OAuth2 account: the Microsoft device
-     * code, the registered Microsoft browser login or the Google
-     * browser login, whichever the account is configured for (`flow`).
+     * code, the registered-app Microsoft browser login, the Thunderbird-compatible
+     * Microsoft browser login or the Google browser login, whichever the account
+     * is configured for (`flow`).
      *
      * An account that already holds a token answers `already` — the card shows
      * 「已登录」and there is nothing to hand out. Otherwise `url` is the page to
@@ -368,8 +369,8 @@ export declare class EmailSettingsBackend {
      */
     oauthPoll(name: unknown): Promise<Record<string, unknown>>;
     /**
-     * Finish a browser login (Microsoft or Google) from a callback
-     * address the user pasted back. The settings page offers this when the
+     * Finish a browser login (Microsoft, Thunderbird-compatible Microsoft or
+     * Google) from a callback address the user pasted back. The settings page offers this when the
      * browser runs on another machine, where the loopback redirect (`localhost`
      * for Microsoft, `127.0.0.1` for Google) cannot reach this process.
      * `retryable` marks an input problem (wrong address, wrong state, no code):

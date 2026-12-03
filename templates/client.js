@@ -3844,6 +3844,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 authKind: card.authKind === "oauth2" || card.authKind === "password" ? card.authKind : undefined,
                 oauthState: card.oauthState === "pending" || card.oauthState === "logged-in" ? card.oauthState : "none",
                 oauthUser: card.oauthUser === undefined || card.oauthUser === null ? "" : String(card.oauthUser),
+                // The account's own pinned sign-in method; '' inherits the global one.
                 oauthFlow: card.oauthFlowSetting || "",
                 oauthDefaultFlow: card.oauthDefaultFlow || "device",
                 sharedClientId: card.oauthSharedClientId || "",
@@ -4373,12 +4374,34 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
             const disabled = props.disabled === true;
             const label = props.providerLabel || draft.provider || "OAuth2";
             const google = draft.provider === 'gmail' || draft.oauthProvider === 'google';
-            const microsoftBrowser = !google && view.oauthFlow === "browser";
-            const browserFlow = google || microsoftBrowser;
-            const builtInClientId = browserFlow ? "" : String(view.defaultClientId ?? draft.defaultClientId ?? "").trim();
+            // The draft owns an unsaved switch change; the view reflects the saved snapshot.
+            const thunderbird = draft.oauthFlow === "thunderbird" || view.oauthFlow === "thunderbird";
+            // Compatibility mode and the Microsoft browser flow both open a browser, but
+            // only the browser flow uses an application the user registered.
+            const microsoftBrowser = !google && !thunderbird && view.oauthFlow === "browser";
+            const browserFlow = google || thunderbird || microsoftBrowser;
+            const builtInClientId = String(view.defaultClientId ?? draft.defaultClientId ?? "").trim();
             const sharedId = String(view.sharedClientId ?? draft.sharedClientId ?? "").trim();
-            const needsClient = browserFlow && !String(draft.clientId || "").trim() && !sharedId;
-            const clientIdField = () => h("div", { className: "dshe-field dshe-oauth-client" }, [
+            const ownClientId = String(draft.clientId || "").trim();
+            // Compatibility mode signs in with Mozilla's registration, so no client id is
+            // required; an account's own id still takes precedence when one is stored.
+            const needsClient = !thunderbird && browserFlow && ownClientId === "" && sharedId === "";
+            // A configured id (on this account or globally) still wins over Mozilla's
+            // registration, so the field stays when one exists.
+            const mozillaApp = thunderbird && ownClientId === "" && sharedId === "";
+            const builtInHint = () => thunderbird
+                ? (builtInClientId !== ""
+                    ? dt('将使用 Thunderbird 的公开客户端 ID：' + builtInClientId + '。', 'Signing in with Thunderbird’s public client ID: ' + builtInClientId + '.')
+                    : dt('将使用 Mozilla 为 Thunderbird 注册的公开客户端 ID。', 'Signing in with the public client ID Mozilla registered for Thunderbird.'))
+                : t("oauth.clientIdBuiltIn", { id: builtInClientId });
+            const thunderbirdNote = () => thunderbird
+                ? h("div", { className: "dshe-hint dshe-oauth-thunderbird" }, dt('当前使用 Thunderbird 兼容模式（可在高级设置中关闭）', 'Using Thunderbird compatibility mode (can be turned off in Advanced settings)'))
+                : null;
+            const clientIdField = () => mozillaApp
+                ? h("div", { className: "dshe-field dshe-oauth-client" }, [
+                    h("div", { className: "dshe-hint dshe-oauth-builtin" }, builtInHint()),
+                ])
+                : h("div", { className: "dshe-field dshe-oauth-client" }, [
                 h("label", null, t("oauth.clientIdLabel")),
                 h("input", {
                     type: "text",
@@ -4394,25 +4417,33 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                     : t("oauth.clientIdHint")),
                 google ? h('label', null, dt('Google 客户端密钥（如注册信息提供）','Google client secret (if issued)')) : null,
                 google ? h('input',{type:'password',autoComplete:'new-password',value:draft.clientSecret || '',placeholder:draft.hasClientSecret ? dt('已保存；留空保持','Saved; leave unchanged to keep') : '',disabled,onChange:e=>props.onClientSecret?.(e.target.value)}) : null,
-                !String(draft.clientId || "").trim() && sharedId
+                thunderbird && (ownClientId !== "" || sharedId !== "")
+                    ? h("div", { className: "dshe-alert warn" }, dt('已配置自己的客户端 ID（本账号或全局），它优先于 Thunderbird 的内置 ID；移除后才会使用兼容模式的内置 ID。', 'A configured client ID (on this account or globally) takes precedence over Thunderbird’s built-in ID; remove it to use the compatibility mode’s built-in ID.'))
+                    : null,
+                !ownClientId && sharedId
                     ? h("div", { className: "dshe-hint" }, dt("使用全局配置的应用 ID：" + sharedId, "Using the configured default app ID: " + sharedId))
-                    : !String(draft.clientId || "").trim() && builtInClientId
-                    ? h("div", { className: "dshe-hint dshe-oauth-builtin" }, t("oauth.clientIdBuiltIn", { id: builtInClientId }))
+                    : !ownClientId && builtInClientId
+                    ? h("div", { className: "dshe-hint dshe-oauth-builtin" }, builtInHint())
                     : null,
             ]);
             if (state === "pending") {
                 const url = String(session.url || "");
                 const code = String(session.code || "");
                 const seconds = oauthIntervalSeconds(session);
-                // 粘贴口只给浏览器回环类登录（Microsoft / Google）；设备码没有回调地址。
-                // 后端在 oauthLogin 里报了 flow 就以它为准，老后端没报时按「浏览器流程且没有设备码」判。
-                const loopback = session.flow === "browser" || session.flow === "google"
+                // The paste field is for loopback flows only (Thunderbird, Microsoft browser,
+                // Google); the device code has no redirect. Trust the flow the backend
+                // reported, and fall back to "browser flow without a device code".
+                const loopback = session.flow === "browser" || session.flow === "google" || session.flow === "thunderbird"
                     || (session.flow === undefined && browserFlow && code === "");
                 const submitting = session.submitting === true;
                 const pasted = callbackText.trim();
                 return h("div", { className: "dshe-oauth" }, [
                     h("div", { className: "dshe-oauth-head" }, loopback
-                        ? dt('在浏览器中使用目标邮箱完成授权，然后回到这里。', 'Authorize the target mailbox in your browser, then return here.')
+                        ? (thunderbird
+                            ? (google
+                                ? dt('点下面的链接在浏览器中完成 Google 登录（Thunderbird 兼容模式，授权页会显示 Thunderbird）。浏览器和 DSH 在同一台机器时，此处会自动更新。', 'Open the link below and finish the Google sign-in in your browser (Thunderbird compatibility mode; the consent page names Thunderbird). When the browser runs on the same machine as DSH, this panel updates by itself.')
+                                : dt('点下面的链接在浏览器中完成 Thunderbird 兼容模式登录（授权页会显示 Thunderbird）。浏览器和 DSH 在同一台机器时，此处会自动更新。', 'Open the link below and finish the Thunderbird-compatible sign-in in your browser (the consent page names Thunderbird). When the browser runs on the same machine as DSH, this panel updates by itself.'))
+                            : dt('在浏览器中使用目标邮箱完成授权，然后回到这里。', 'Authorize the target mailbox in your browser, then return here.'))
                         : t("oauth.pendingHint")),
                     url === ""
                         ? h("div", { className: "dshe-oauth-url" }, t("oauth.noUrl"))
@@ -4459,6 +4490,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
             if (state === "error") {
                 return h("div", { className: "dshe-oauth" }, [
                     h("div", { className: "dshe-alert error" }, emailError(session.message || t("oauth.loginFailed"))),
+                    thunderbirdNote(),
                     clientIdField(),
                     h("div", { className: "dshe-oauth-actions" }, [
                         h("button", {
@@ -4479,6 +4511,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
             if (state === "logged-in") {
                 return h("div", { className: "dshe-oauth is-logged-in" }, [
                     h("div", { className: "dshe-oauth-head dshe-oauth-ok" }, t("oauth.loggedInAs", { user: view.oauthUser || String(draft.user || "") || t("oauth.unknownUser") })),
+                    thunderbirdNote(),
                     clientIdField(),
                     h("div", { className: "dshe-oauth-actions" }, [
                         h("button", {
@@ -4492,6 +4525,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
             }
             return h("div", { className: "dshe-oauth" }, [
                 h("div", { className: "dshe-oauth-head" }, t("oauth.passwordless", { label: label ? t("oauth.passwordlessLabel", { label }) : "" })),
+                thunderbirdNote(),
                 clientIdField(),
                 needsClient
                     ? h("div", { className: "dshe-alert warn" }, google ? dt('请先填写自己的 Google Desktop app 客户端 ID。也可切换为应用密码（是否可用取决于账号策略）。','Enter your Google Desktop app client ID. App passwords remain available where your account policy permits.') : dt('请先填写为此插件登记的 Microsoft 桌面应用客户端 ID。', 'Enter the client ID of the Microsoft desktop app registered for this plugin.'))
@@ -4502,7 +4536,11 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                         className: "dshe-btn primary",
                         disabled: disabled || needsClient || props.starting === true,
                         onClick: () => props.onStart(),
-                    }, props.starting === true ? t("oauth.requestingCode") : google ? dt('使用 Google 登录','Sign in with Google') : browserFlow ? dt('使用浏览器登录 Outlook', 'Sign in to Outlook in your browser') : oauthSignInLabel(draft.provider)),
+                    }, props.starting === true ? t("oauth.requestingCode") : google
+                        ? (thunderbird ? dt('使用 Google 登录（Thunderbird 兼容）', 'Sign in with Google (Thunderbird-compatible)') : dt('使用 Google 登录', 'Sign in with Google'))
+                        : browserFlow
+                            ? (thunderbird ? dt('用浏览器登录（Thunderbird 兼容）', 'Sign in with a browser (Thunderbird-compatible)') : dt('使用浏览器登录 Outlook', 'Sign in to Outlook in your browser'))
+                            : oauthSignInLabel(draft.provider)),
                 ]),
             ]);
         }
@@ -5392,20 +5430,22 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                                         onSubmitCallback: (text) => submitOauthCallback(name, text),
                                         onClientSecret: v=>patchDraft(name,{clientSecret:v,clientSecretDirty:true}),
                                     }),
-                                    // Row 4 (折叠高级区)：收信协议、代理、发信别名、收件文件夹，以及 OAuth 卡片的
-                                    // Expand for an explicit account login method.
+                                    // Row 4 (collapsed advanced area): incoming protocol, proxy,
+                                    // login alias, folder, and the Thunderbird compatibility switch.
                                     !draft.provider?.startsWith("agentmail") && (() => {
                                         const googleCard = draft.provider === 'gmail' || draft.oauthProvider === 'google';
                                         const outlookCard = oauthCard && !googleCard;
-                                        const gmailCard = oauthCard && googleCard;
+                                        // Thunderbird compatibility mode owns the account's oauthFlow
+                                        // value, so it takes over the normal sign-in method selector.
+                                        const thunderbirdOn = oauthCard && (draft.oauthFlow === "thunderbird" || view.oauthFlow === "thunderbird");
                                         const hasAdv = draft.receiveProtocol === "pop3"
                                             || (draft.proxyMode && draft.proxyMode !== "inherit")
                                             || Boolean(draft.authUser)
                                             || view.hasAuthPassword
                                             || draft.saveSent
                                             || (draft.inboxFolder && draft.inboxFolder !== "INBOX")
-                                            || (outlookCard && draft.oauthFlow)
-                                            || (gmailCard && draft.oauthFlow === 'thunderbird');
+                                            || (outlookCard && draft.oauthFlow !== "" && !thunderbirdOn)
+                                            || thunderbirdOn;
                                         const isAdvOpen = Object.prototype.hasOwnProperty.call(advOpen, id) ? advOpen[id] : hasAdv;
                                         return h("details", {
                                             className: "dshe-details dshe-advanced-box",
@@ -5417,7 +5457,9 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                                         }, [
                                             h("summary", null, dt("高级设置（收信协议、代理、发信别名与收件文件夹）", "Advanced settings (protocol, proxy, login alias & folder)")),
                                             h("div", { className: "dshe-grid" }, [
-                                                outlookCard && h("div", { className: "dshe-field", style: { gridColumn: "1 / -1" } }, [
+                                                // Outlook's normal device/browser choice stays available
+                                                // while compatibility mode is off.
+                                                outlookCard && !thunderbirdOn && h("div", { className: "dshe-field", style: { gridColumn: "1 / -1" } }, [
                                                     h("label", null, dt("Outlook 登录方式", "Outlook sign-in method")),
                                                     h(W.SettingsChoice, null, h("select", {
                                                         "aria-label": dt("Outlook 登录方式", "Outlook sign-in method"),
@@ -5431,13 +5473,33 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                                                         h("option", { value: "browser" }, dt("浏览器登录", "Browser sign-in")),
                                                     ])),
                                                 ]),
-                                                gmailCard && h("div", { className: "dshe-field", style: { gridColumn: "1 / -1" } }, [
-                                                    h('label', null, h('input', {
-                                                        type: 'checkbox', checked: draft.oauthFlow === 'thunderbird', disabled: busy !== '' || oauthBusy,
-                                                        'aria-label': dt('Thunderbird 兼容模式', 'Thunderbird compatibility mode'),
-                                                        onChange: e => patchDraft(name, { oauthFlow: e.target.checked ? 'thunderbird' : '', oauthFlowDirty: true }),
-                                                    }), ' ', dt('Thunderbird 兼容模式', 'Thunderbird compatibility mode')),
-                                                    h('div', { className: 'dshe-hint' }, dt('仅将 Gmail 授权的回环地址改为根路径；仍须使用你或单位登记并批准的 Google 桌面应用。', 'Uses the root loopback URL for Gmail authorization. You still need a Google desktop app registered and approved by you or your organization.')),
+                                                // Compatibility switch for every OAuth account (Outlook and
+                                                // Gmail). On writes oauthFlow 'thunderbird'; off writes ''
+                                                // and the backend drops the key, returning to normal sign-in.
+                                                oauthCard && h("div", { className: "dshe-field dshe-oauth-thunderbird-toggle", style: { gridColumn: "1 / -1" } }, [
+                                                    h("label", null, h("input", {
+                                                        type: "checkbox",
+                                                        checked: thunderbirdOn,
+                                                        disabled: busy !== "" || oauthBusy,
+                                                        "aria-label": dt("Thunderbird 兼容模式", "Thunderbird compatibility mode"),
+                                                        // Accept both the DOM event and a bare boolean so a
+                                                        // host checkbox wrapper keeps working.
+                                                        onChange: value => {
+                                                            const checked = typeof value === "boolean" ? value : Boolean(value && value.target && value.target.checked);
+                                                            // Turning it off normally clears the account's own value.
+                                                            // When the inherited default is already Thunderbird, pin the
+                                                            // normal device-code method instead, or the switch would
+                                                            // stay on through the inheritance.
+                                                            const off = String(draft.oauthDefaultFlow || "") === "thunderbird" ? "device" : "";
+                                                            patchDraft(name, { oauthFlow: checked ? "thunderbird" : off, oauthFlowDirty: true });
+                                                        },
+                                                    }), " ", dt("Thunderbird 兼容模式", "Thunderbird compatibility mode")),
+                                                    h("div", { className: "dshe-alert warn", role: "note" }, dt(
+                                                        "建议仅当正常登录被所属组织拦截（如提示需要管理员批准、应用未获授权）时才开启。开启后借用 Mozilla Thunderbird 的内核和身份登录，可能违反服务商条款，且不保证时效。后果自负。切换后需要重新登录。",
+                                                        "Turn this on only when the normal sign-in is blocked by your school or company (for example, it asks for administrator approval or says the app is not authorized). It signs in under Mozilla Thunderbird’s application identity, which may violate the provider’s terms and can stop working at any time. Sign in again after switching.")),
+                                                    h("div", { className: "dshe-hint" }, googleCard
+                                                        ? dt("开启后无需填写自己的 Google 客户端 ID（使用 Mozilla 为 Thunderbird 注册的 Google 桌面应用）；关闭后需要你自己的 Google 桌面应用。", "With it on, you do not need your own Google client ID (Mozilla’s Google desktop app registered for Thunderbird is used); with it off, you need your own Google desktop app.")
+                                                        : dt("开启后无需填写自有应用 ID（使用 Mozilla 为 Thunderbird 注册的公共客户端）；关闭后回到默认设备码登录，或你自己登记的应用。", "With it on, you do not need your own app ID (Mozilla’s public client registered for Thunderbird is used); with it off, sign-in returns to the default device code or your own registered app.")),
                                                 ]),
                                                 h('div', {className:'dshe-field'}, [
                                                     h('label', null, dt('收信协议','Incoming protocol')),

@@ -210,7 +210,7 @@ work:
 | `accounts` | 无 | 具名账号表；账号级字段覆盖顶层简写 |
 | `accountsYaml` | 无 | 账号映射的 YAML 文本，由设置页的卡片编辑器写入；非空时覆盖 accounts |
 | `clientId` | 内置社区应用（见下） | OAuth2 账号的应用（客户端）ID：留空即用插件内置的公共客户端，填了则覆盖内置值（账号级也可覆盖顶层简写） |
-| `oauthFlow` | 默认登录 | Outlook 账号留空继承全局，也可选 `device`（设备码）或 `browser`（浏览器）。Gmail OAuth 账号可单独设置 `thunderbird` 以使用根路径回环地址。 |
+| `oauthFlow` | 默认登录 | OAuth2 账号的登录方式。Outlook 留空继承全局，也可选 `device`（设备码）或 `browser`（自己登记并批准的浏览器应用）；Outlook 与 Gmail 都可选 `thunderbird`（Thunderbird 兼容模式，借用 Mozilla 的应用身份，仅当正常登录被组织拦截时才用，见下文）。 |
 | `authKind` | 按 provider 派生 | 认证方式覆盖，取值 `oauth2` / `password`。缺省时按 provider 与 IMAP 主机派生；仍能用应用密码连 Exchange Online 的混合或本地租户可钉 `password`。设置页卡片的「认证方式」选择器即写此键 |
 | `serverPresets` | 无 | 自定义服务商预设的 YAML 文本（键=预设名，值含 `label?`/`imap`/`smtp`）；只存端点、不含凭证，设置页下拉会列出预设名并把端点预填进账号卡片，改预设不会重连已建立的连接 |
 | `defaultAccount` | 单账号时自动 | 工具省略 account 参数时使用的账号（多账号必填） |
@@ -286,17 +286,40 @@ work:
 
 用能够访问目标邮箱的账号完成授权。插件会通过 TLS 连接 Exchange，验证访问该邮箱的 IMAP 权限，再保存新的微软登录。验证只进行认证，不打开文件夹或发送邮件。浏览器与 DSH 在不同机器时，将授权后的完整回调地址粘贴到正在等待的设置面板即可。
 
-旧 fork 的 Outlook `oauthFlow: thunderbird` 仍会被识别为「浏览器登录」，但本版本不再附带 Thunderbird 注册。请填写你或单位为此插件登记并批准的应用 ID，并重新授权；旧 fork 尚无邮箱验证标记的浏览器令牌不会被视为可用。
+「继承全局」会跟随全局设置变化。「设备码登录」和「浏览器登录」会单独保存在这个账号上。Gmail 默认使用你登记的 Google 桌面应用（回环地址 `http://127.0.0.1:<端口>/oauth/google/callback`），插件会核对 Google 返回的已验证邮箱。[Microsoft Exchange 授权说明](https://learn.microsoft.com/en-us/exchange/client-developer/legacy-protocols/how-to-authenticate-an-imap-pop-smtp-application-by-using-oauth)
 
-「继承全局」会跟随全局设置变化。「设备码登录」和「浏览器登录」会单独保存在这个账号上。Gmail 使用自己登记的 Google 桌面应用，插件会核对 Google 返回的已验证邮箱。[Microsoft Exchange 授权说明](https://learn.microsoft.com/en-us/exchange/client-developer/legacy-protocols/how-to-authenticate-an-imap-pop-smtp-application-by-using-oauth)
+该选择器和 Thunderbird 兼容模式共用账号的 `oauthFlow`：开启兼容模式时选择器暂时隐藏（兼容模式优先），关闭后恢复显示。
 
-### Gmail 回环地址兼容模式
+### Thunderbird 兼容模式（仅当正常登录被拦截时）
 
-Gmail OAuth 登录默认使用 `http://127.0.0.1:<端口>/oauth/google/callback`。若你的 Google 桌面应用需要根路径格式，可在该 Gmail 账号的高级设置打开「Thunderbird 兼容模式」，改用 `http://127.0.0.1:<端口>`。此开关只改变新登录的回环地址，仍须填写你或单位登记并批准的 Google 桌面应用客户端 ID（以及该注册提供的密钥，如有）；它不改变组织的授权要求。更改回环格式不会让同一邮箱、同一客户端的既有令牌失效。旧 fork 中由其内置 Thunderbird 应用签发的 Gmail 令牌不能转给另一个客户端，请用自己的应用重新授权。
+**是什么、什么时候开**：有些学校或公司只允许用户同意已验证发布者或管理员预先批准的应用，正常登录会提示需要管理员批准或应用未获授权。Thunderbird 通常已在这类白名单里，所以插件允许你复用 Mozilla 为 Thunderbird 注册的 OAuth 客户端完成登录：Outlook 用微软公共客户端，Gmail 用 Mozilla 的 Google 桌面应用注册。**只有正常登录被拦截时才开启**；正常能登录时不要开，它借用的是 Mozilla 的应用身份，可能违反服务商条款，也可能随时失效。兼容模式不会改变组织的授权策略——组织仍需放行 Thunderbird。
+
+**开关在哪**：设置页 → 邮件 (dsh-email) → 你的 Outlook 或 Gmail 账号卡片 → 展开「高级设置」→ 勾选「Thunderbird 兼容模式」。开关默认关闭，只在 OAuth 账号卡片出现；开启后该卡片的高级设置会自动展开，登录面板显示「当前使用 Thunderbird 兼容模式（可在高级设置中关闭）」。也可以在账号级 YAML 写 `oauthFlow: thunderbird`（写在顶层则作为所有账号的默认值）；关闭即删掉该键（如果全局默认已经是兼容模式，则写 `device` 来真正关闭这个账号）。
+
+**Outlook 账号**：
+
+1. 不需要填写自己的应用（客户端）ID，也不需要自己注册应用：插件使用 Mozilla 为 Thunderbird 注册的公共客户端（`9e5f94bc-e8a4-4e73-b8be-63364c29d753`），同意页显示的应用名是 **Thunderbird**。
+2. 点击「用浏览器登录（Thunderbird 兼容）」后，面板给出微软授权链接；在浏览器里完成登录并同意 **Exchange Online** 的 `IMAP.AccessAsUser.All`、`SMTP.Send`、`offline_access` 委托权限（`offline_access` 用于自动续期）。
+3. 回调地址为 `http://localhost:<随机端口>`（与 Thunderbird 相同）。浏览器和 DSH 在同一台机器时面板会自动更新；浏览器在另一台机器时，把地址栏里的完整地址粘贴到面板并点「提交回调地址」。
+4. 组织层面仍需允许 Thunderbird 应用，部分租户还需要管理员批准，并开启邮箱的 IMAP / SMTP AUTH——这一点与设备码登录相同。
+
+**Gmail 账号**：
+
+1. 开启后无需填写自己的 Google 客户端 ID：插件使用 Mozilla 为 Thunderbird 注册的 Google 桌面应用（连同 Mozilla 源码里公开的客户端密钥）走授权码 + PKCE，同意页同样显示 **Thunderbird**。
+2. 需要你的 Google 账号同意 Gmail 的邮件访问权限（`https://mail.google.com/`，另有 `openid` / `email` 用于核对地址）。组织对第三方应用有白名单时，需放行 Thunderbird。
+3. 回调地址为 `http://127.0.0.1:<随机端口>`（Thunderbird 同款根路径，不是 `/oauth/google/callback`）；浏览器不在本机时同样可以粘贴回调地址。
+4. 关闭开关后，Gmail 仍需要你自己的 Google 桌面应用客户端 ID（以及注册提供的密钥，如有）。
+
+**共同注意**：
+
+- **登录在浏览器里完成**：浏览器必须能直接访问 `login.microsoftonline.com` / `accounts.google.com`。账号的 `proxy` 只作用于插件自身的连接，**不作用于浏览器**；只能通过代理上网时，需要让浏览器本身也能访问登录页。
+- **切换后需要重新登录**：token 与签发它的应用 ID 绑定。切换兼容模式开关或更换 `clientId` 都会让已有登录失效，需要重新授权一次。
+- **旧 fork 的账号**：旧 fork 里已经写过 `oauthFlow: thunderbird` 的账号会直接按本模式工作；但旧 fork 签发的令牌绑定的是旧应用，仍需重新登录一次。
+- 兼容模式只改登录方式，不改 IMAP / SMTP 端点与令牌存储位置；令牌仍存入同一份 `oauth2-tokens.json`。
 
 ## 已知限制
 
-- **OAuth2 支持 Outlook / Exchange Online 与 Gmail**：Outlook 可使用内置社区应用或自己的公共客户端；Gmail 需创建自己的 Google Desktop app 客户端，详见新增功能说明。既有应用密码账号保持兼容，是否可用取决于账号政策。
+- **OAuth2 支持 Outlook / Exchange Online 与 Gmail**：Outlook 可使用内置社区应用（设备码）或自己登记的浏览器应用；Gmail 默认需创建自己的 Google Desktop app 客户端。两者在正常登录被组织拦截时都可开启 Thunderbird 兼容模式（借用 Mozilla 的注册，无需自备应用 ID），但组织仍需放行 Thunderbird。既有应用密码账号保持兼容，是否可用取决于账号政策。
 - **搜索的匹配数**：`searchSource: "server"` 时，`count` 表示服务端候选数，显示的每封都经过信封复核。`hasMore` 为 `true` 表示已核实下一页至少有一封，`false` 表示候选已核完。达到核验上限且未找到下一页匹配时省略此字段。正文回退只检查最近 `bodySearchLimit` 封，`bodyScan` 记录实际覆盖范围。
 - **正文搜索**：服务器端只搜 subject / from / to / cc；多数服务器（如 QQ）的 IMAP `TEXT` / `HEADER` 搜索不可靠，无结果时回退到最近 `bodySearchLimit` 封的正文扫描（较慢，可用 `bodySearchFallback` 关闭）。
 - **附件**：内嵌图片暂不支持单独下载；附件定位失败会直接报错而不是下载错误文件（安全默认）。

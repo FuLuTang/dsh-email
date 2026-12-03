@@ -52,18 +52,78 @@ export const OUTLOOK_IMAP_HOST = 'outlook.office365.com'
 export const OUTLOOK_OAUTH2_CLIENT_ID = '15dcd5aa-00dd-487f-82d7-1d2b2c299e14'
 
 /**
+ * Thunderbird's Google registration, copied verbatim from Mozilla's
+ * `mailnews/base/src/OAuth2Providers.sys.mjs` (issuer `accounts.google.com`:
+ * clientId, clientSecret, usePKCE true, useExternalBrowser true). It is a
+ * Desktop-type ("installed application") client, so its secret is public by
+ * design and Google accepts any loopback redirect for it; Thunderbird itself
+ * redirects to the bare `http://127.0.0.1:<port>` origin.
+ *
+ * Only the opt-in `oauthFlow: thunderbird` of a Google account uses it, and
+ * only while the account names no `clientId` of its own. The secret never
+ * leaves the process except in the token requests to Google: it is not
+ * written to the YAML, not reported on a settings card and not logged.
+ */
+export const THUNDERBIRD_GOOGLE_CLIENT_ID = '406964657835-aq8lmia8j95dhl1a2bvharmfk3t1hgqj.apps.googleusercontent.com'
+export const THUNDERBIRD_GOOGLE_CLIENT_SECRET = 'kSmqreRr0qwBWJgbf5Y-PjSU'
+
+/**
+ * The Google application one account signs in with. An explicit `clientId`
+ * wins (with whatever secret the account names), exactly like the Microsoft
+ * Thunderbird mode; without one, `oauthFlow: thunderbird` falls back to
+ * Thunderbird's registration and its published secret. Idempotent, so it can
+ * be applied to an already resolved account and to raw card values alike.
+ */
+export function googleOAuthClientOf(cfg: { clientId?: string; clientSecret?: string; oauthFlow?: string }): { clientId: string; clientSecret: string } {
+  const thunderbird = cfg.oauthFlow === 'thunderbird'
+  const explicit = (cfg.clientId ?? '').trim()
+  const secret = cfg.clientSecret ?? ''
+  // No application of its own: Thunderbird's id always travels with
+  // Thunderbird's secret. A secret left in the account belongs to some other
+  // registration and must not be paired with Mozilla's id.
+  if (explicit === '') return thunderbird ? { clientId: THUNDERBIRD_GOOGLE_CLIENT_ID, clientSecret: THUNDERBIRD_GOOGLE_CLIENT_SECRET } : { clientId: '', clientSecret: secret }
+  return {
+    clientId: explicit,
+    clientSecret: secret !== '' ? secret : thunderbird && explicit === THUNDERBIRD_GOOGLE_CLIENT_ID ? THUNDERBIRD_GOOGLE_CLIENT_SECRET : '',
+  }
+}
+
+/**
  * How an account proves who it is. `password` covers every existing provider
  * (an app password / 授权码) and is the default, so nothing about them changes.
  */
 export type AuthKind = 'oauth2' | 'password'
 
-/** Outlook chooses device/browser; Gmail can opt into a bare loopback redirect. */
+/**
+ * Which application an OAuth2 account signs in through — an account-level
+ * choice, because the same user often holds both a personal address (where the
+ * normal login works) and a school or corporate mailbox whose administrator
+ * only lets allow-listed mail clients through. The settings page exposes it as
+ * an advanced opt-in switch, meant only for when the normal login is blocked.
+ *
+ *  - `device` (default): Microsoft — the plugin's own application with the
+ *    device-code flow; Google — the browser login with the user's own Desktop
+ *    app client.
+ *  - `browser`: Microsoft only — the user's own registered Entra desktop app
+ *    (it needs an explicit `clientId`); Google ignores it.
+ *  - `thunderbird`: the browser sign-in Thunderbird itself performs, reusing
+ *    Mozilla's registration (`THUNDERBIRD_OAUTH2_CLIENT_ID` for Microsoft,
+ *    `THUNDERBIRD_GOOGLE_CLIENT_ID` + secret for Google). Organisations that
+ *    admit only approved mail applications often admit Thunderbird.
+ *
+ * The value only selects how the *first* login is obtained. A stored token is
+ * bound to the application id that issued it, so switching this value or the
+ * `clientId` invalidates the login on purpose and asks for one more sign-in.
+ */
 export type OAuthFlow = 'device' | 'browser' | 'thunderbird'
 
-/** For Outlook, the old name is an alias for its existing registered-app browser flow. */
+/** Parse one account-level method for its provider; `undefined` means「not a known method」. */
 export function accountOAuthFlow(value: unknown, provider: 'google' | 'microsoft' = 'microsoft'): OAuthFlow | undefined {
   const method = typeof value === 'string' ? value.trim().toLowerCase() : ''
-  if (method === 'thunderbird') return provider === 'google' ? 'thunderbird' : 'browser'
+  // Both issuers know a Thunderbird mode: Microsoft borrows Mozilla's public
+  // client id, Google Mozilla's Desktop client id and secret. `browser` stays
+  // Microsoft-only in practice; resolution ignores it for a Google account.
+  if (method === 'thunderbird') return 'thunderbird'
   if (method === 'browser' || method === 'device') return method
   return undefined
 }
@@ -833,11 +893,16 @@ function resolveAccount(
   if (problems.length > 0) {
     throw new Error(`邮件账号配置不完整：${problems.join('；')}。请在「设置 → 邮件」补全对应账号，再点击「测试连接」。修改会自动保存并立即生效。`)
   }
-  const clientId = (acc.clientId ?? common.clientId ?? '').trim()
+  let clientId = (acc.clientId ?? common.clientId ?? '').trim()
   if (!['google','microsoft'].includes(oauthProvider)) throw new Error('oauthProvider 只能是 google 或 microsoft')
   // Application secrets belong to one registration; a different account-level
   // client ID must not silently inherit the shared registration's secret.
-  const clientSecret = acc.clientSecret ?? (acc.clientId && acc.clientId.trim() !== (common.clientId ?? '').trim() ? '' : common.clientSecret ?? '')
+  let clientSecret = acc.clientSecret ?? (acc.clientId && acc.clientId.trim() !== (common.clientId ?? '').trim() ? '' : common.clientSecret ?? '')
+  // A Google account in Thunderbird mode without an application of its own
+  // signs in with Thunderbird's Google registration (see googleOAuthClientOf).
+  if (oauth2 && oauthProvider === 'google' && flow === 'thunderbird') {
+    ({ clientId, clientSecret } = googleOAuthClientOf({ clientId, clientSecret, oauthFlow: 'thunderbird' }))
+  }
   return {
     ...(receiveProtocol === 'pop3' ? { transport: 'pop3' as const, pop3 } : {}),
     saveSent,
@@ -854,9 +919,10 @@ function resolveAccount(
     authKind: oauth2 ? 'oauth2' : 'password',
     ...(clientId !== '' ? { clientId } : {}),
     ...(oauth2 ? { oauthProvider, ...(clientSecret ? { clientSecret } : {}) } : {}),
-    ...(oauth2 && ((oauthProvider === 'microsoft' && flow === 'browser')
-      || (oauthProvider === 'google' && accountOAuthFlow(acc.oauthFlow, 'google') === 'thunderbird'))
-      ? { oauthFlow: oauthProvider === 'google' ? 'thunderbird' as const : 'browser' as const } : {}),
+    // Every non-default method travels on the resolved account so the token
+    // store, the refresh request and the card agree on the same application.
+    ...(oauth2 && (flow === 'thunderbird' || (oauthProvider === 'microsoft' && flow === 'browser'))
+      ? { oauthFlow: flow === 'thunderbird' ? 'thunderbird' as const : 'browser' as const } : {}),
     ...(proxyValue !== '' ? { proxy: proxyValue } : {}),
     imap: { ...imap, host: imap.host!, port: imap.port!, secure: imap.secure! },
     smtp: { ...smtp, host: smtp.host ?? '', port: smtp.port ?? 465, secure: smtp.secure ?? true },

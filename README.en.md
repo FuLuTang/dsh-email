@@ -97,6 +97,10 @@ For the web profile, replace `desktop` with `web` and restart DSH. Requires DSH 
 3. **Draft with Courier & Chat**: Summon **Courier** to check mail or ask Chat to summarize unread tasks and save reply drafts without sending prematurely.
 4. **Review & deliver**: Compose with local Contacts autocomplete, verify HTML/plain preview, recipients, and attachments, then confirm **immediate** or **scheduled** send.
 
+### Thunderbird compatibility mode (only when the normal sign-in is blocked)
+
+Some schools and companies only allow approved OAuth clients, and the normal sign-in says it needs administrator approval or that the app is not authorized. In that case, check **Thunderbird compatibility mode** under **Email → Accounts → Edit → Advanced** (off by default): Outlook signs in with Mozilla's public Thunderbird client and Gmail with Mozilla's Google desktop registration, so the consent page names Thunderbird and **you do not need your own app ID**. Use it only when the normal sign-in is blocked; it may violate the provider's terms and can stop working at any time, and your organisation still has to allow Thunderbird. Sign in again after switching; if the browser runs elsewhere, paste the callback address. See the [usage guide](docs/USAGE.en.md).
+
 ### Ready-to-copy prompts
 
 - **Triage unread mail**: `Summarize important unread emails in my work account and list the replies needed without sending anything.`
@@ -104,7 +108,7 @@ For the web profile, replace `desktop` with `web` and restart DSH. Requires DSH 
 
 ## Before you start
 
-- Bring your mailbox authorization, OAuth app, or AgentMail API key; add per-account `proxy` or `HTTPS_PROXY` if behind a proxy ([usage guide](https://github.com/STARDUSTLC666/dsh-email/blob/main/docs/USAGE.en.md)).
+- Bring your mailbox authorization, an OAuth app (Gmail needs your own Desktop app by default; use Thunderbird compatibility mode when the normal sign-in is blocked), or an AgentMail API key; add per-account `proxy` or `HTTPS_PROXY` if behind a proxy ([usage guide](https://github.com/STARDUSTLC666/dsh-email/blob/main/docs/USAGE.en.md)).
 - Scheduled delivery requires DSH to stay running; mail-triggered tasks and automatic replies are opt-in.
 - Detailed operating boundaries: [outgoing automation](docs/OUTGOING-AUTOMATION.en.md) and [mailbox workflow](docs/MAILBOX.en.md).
 

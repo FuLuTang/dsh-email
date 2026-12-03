@@ -18,6 +18,7 @@ import {
   serializeAccountsYaml,
   splitMailHost,
   accountOAuthFlow,
+  THUNDERBIRD_GOOGLE_CLIENT_ID,
   type OAuthFlow,
   type EmailConfig,
   type EndpointPreset,
@@ -32,6 +33,7 @@ import {
   pollOAuthLogin,
   startOAuthLogin,
   submitOAuthCallback,
+  THUNDERBIRD_OAUTH2_CLIENT_ID,
   cancelOAuthFlow,
   type OAuth2State,
 } from './oauth2.js'
@@ -366,7 +368,15 @@ function buildAccountCards(
     const effectiveClient = typeof account.clientId === 'string' ? clientId : sharedClientId
     const secret = typeof account.clientSecret === 'string' ? account.clientSecret :
       (effectiveClient === sharedClientId ? defaults.clientSecret : undefined)
-    const oauthDefaultClientId = outlook && !effectiveClient && oauthFlow === 'device' ? OUTLOOK_OAUTH2_CLIENT_ID : ''
+    // The application the login falls back to when the card names none: the
+    // community registration for the device code, Mozilla's for either
+    // Thunderbird mode, and nothing for a registered-app browser login (that
+    // one only exists with the user's own client id).
+    const oauthDefaultClientId = authKind !== 'oauth2' || effectiveClient !== ''
+      ? ''
+      : oauthProvider === 'microsoft'
+        ? (oauthFlow === 'thunderbird' ? THUNDERBIRD_OAUTH2_CLIENT_ID : oauthFlow === 'device' ? OUTLOOK_OAUTH2_CLIENT_ID : '')
+        : (oauthFlow === 'thunderbird' ? THUNDERBIRD_GOOGLE_CLIENT_ID : '')
     // The display name and the login user are not secrets, so — like clientId —
     // the card hands them back for the editor to prefill. A separate login
     // password is a secret and only ever reported as a boolean.
@@ -1437,7 +1447,12 @@ export class EmailSettingsBackend {
       const lower = raw.toLowerCase()
       if (lower.includes('command failed') || lower.includes('authentication') || lower.includes('login')) {
         throw new Error(cfg.authKind === 'oauth2'
-          ? targetDescription + '（OAuth2）：邮箱登录失败：请在设置页重新完成' + (cfg.oauthFlow === 'browser' ? 'Outlook 浏览器登录' : cfg.oauthProvider === 'google' ? 'Google 登录' : '设备码登录') + '（' + raw + '）'
+          ? targetDescription + '（OAuth2）：邮箱登录失败：请在设置页重新完成'
+            + (cfg.oauthFlow === 'thunderbird' ? 'Thunderbird 兼容模式登录'
+              : cfg.oauthFlow === 'browser' ? 'Outlook 浏览器登录'
+              : cfg.oauthProvider === 'google' ? 'Google 登录'
+              : '设备码登录')
+            + '（' + raw + '）'
           : targetDescription + '：邮箱登录失败：请检查邮箱地址与授权码（' + raw + '）')
       }
       throw new Error(targetDescription + '：' + raw)
@@ -1486,8 +1501,9 @@ export class EmailSettingsBackend {
 
   /**
    * Start (or report) the login of one OAuth2 account: the Microsoft device
-   * code, the registered Microsoft browser login or the Google
-   * browser login, whichever the account is configured for (`flow`).
+   * code, the registered-app Microsoft browser login, the Thunderbird-compatible
+   * Microsoft browser login or the Google browser login, whichever the account
+   * is configured for (`flow`).
    *
    * An account that already holds a token answers `already` — the card shows
    * 「已登录」and there is nothing to hand out. Otherwise `url` is the page to
@@ -1541,8 +1557,8 @@ export class EmailSettingsBackend {
   }
 
   /**
-   * Finish a browser login (Microsoft or Google) from a callback
-   * address the user pasted back. The settings page offers this when the
+   * Finish a browser login (Microsoft, Thunderbird-compatible Microsoft or
+   * Google) from a callback address the user pasted back. The settings page offers this when the
    * browser runs on another machine, where the loopback redirect (`localhost`
    * for Microsoft, `127.0.0.1` for Google) cannot reach this process.
    * `retryable` marks an input problem (wrong address, wrong state, no code):

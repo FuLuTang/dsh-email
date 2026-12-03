@@ -1,5 +1,10 @@
 # 更新记录
 
+## 1.1.1-fork.2
+
+- 合并上游 1.1.1 后恢复 Thunderbird 兼容模式：每个 Outlook / Gmail OAuth 账号卡片的高级设置新增默认关闭的「Thunderbird 兼容模式」开关。Outlook 开启后以 `oauthFlow: thunderbird` 使用 Mozilla 为 Thunderbird 注册的公共客户端（无需自有应用 ID）；Gmail 开启后使用 Mozilla 的 Google 桌面应用注册（无需自有 Google 客户端 ID），关闭后仍使用自己的 Google 桌面应用。兼容模式走浏览器回环登录，同意页显示 Thunderbird；浏览器不在 DSH 本机时可粘贴回调地址，切换后需重新登录。仅建议在正常登录被组织拦截时使用，组织仍需放行 Thunderbird。
+- Restore Thunderbird compatibility mode after the upstream 1.1.1 merge: an off-by-default **Thunderbird compatibility mode** switch is back in every Outlook / Gmail OAuth account card's advanced settings. For Outlook it signs in as `oauthFlow: thunderbird` with Mozilla's public Thunderbird client (no own app ID needed); for Gmail it uses Mozilla's Google desktop registration (no own Google client ID needed) and falls back to your own Google desktop app when off. The mode uses the browser loopback flow and the consent page names Thunderbird; a pasted callback address works when the browser runs elsewhere, and switching requires signing in again. Use it only when the normal sign-in is blocked by your organisation; the organisation still has to allow Thunderbird.
+
 ## 1.1.1-fork.1
 
 - 合并上游 1.1.1。Gmail 账号可选用 Thunderbird 兼容的根路径回环地址（默认关闭），仍须使用你或单位登记并批准的 Google 桌面应用。Outlook 沿用上游的设备码与自有应用浏览器登录，不再内置旧 fork 的 Thunderbird 注册。

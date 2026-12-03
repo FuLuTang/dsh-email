@@ -97,6 +97,10 @@ dsh plugin --profile desktop add dsh-email
 3. **AI 协同起草**：点顶栏「信使」一键查新信，或在对话中让助手汇总未读与起草回复存入「草稿」（绝不越权直接发信）。
 4. **核对与发送**：在「写邮件」或「草稿」中借助拼音通讯录补全收件人，核对正文与附件后确认**立即发送**或**定时发送**。
 
+### Thunderbird 兼容模式（仅当正常登录被组织拦截时）
+
+部分学校或公司只放行已批准的 OAuth 客户端，正常登录会提示需要管理员批准或应用未获授权。这时可以在「邮件 → 邮箱账号 → 编辑 → 高级设置」勾选 **Thunderbird 兼容模式**（默认关闭）：Outlook 改用 Mozilla 为 Thunderbird 注册的公共客户端，Gmail 改用 Mozilla 的 Google 桌面应用注册，同意页会显示 Thunderbird，**无需你自备应用 ID**。它只在正常登录被拦截时使用，可能违反服务商条款并随时失效，组织仍需放行 Thunderbird；开启后需要重新登录，浏览器不在本机时可粘贴回调地址。详见[使用说明](docs/USAGE.md)。
+
 ### 常用对话示例
 
 - **汇总未读待办**：`汇总我工作邮箱里的未读重要邮件，按紧急程度列出待回复事项，先不要发送任何邮件。`
@@ -104,7 +108,7 @@ dsh plugin --profile desktop add dsh-email
 
 ## 开始前要知道
 
-- 需自备邮箱授权码、OAuth 客户端（Gmail 需自建 Desktop app）或 AgentMail API Key；如需代理可配账号 `proxy` 或 `HTTPS_PROXY`（见 [使用说明](https://github.com/STARDUSTLC666/dsh-email/blob/main/docs/USAGE.md)）。
+- 需自备邮箱授权码、OAuth 客户端（Gmail 默认需自建 Desktop app；正常登录被组织拦截时可用 Thunderbird 兼容模式）或 AgentMail API Key；如需代理可配账号 `proxy` 或 `HTTPS_PROXY`（见 [使用说明](https://github.com/STARDUSTLC666/dsh-email/blob/main/docs/USAGE.md)）。
 - 定时发送需保持 DSH 运行；自动邮件任务与结果回复默认关闭。
 - 详细边界见 [图文邮件、定时发送与邮件任务](docs/OUTGOING-AUTOMATION.md) 与 [邮箱操作流程](docs/MAILBOX.md)。
 
