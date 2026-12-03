@@ -1,5 +1,10 @@
 # 更新记录
 
+## 1.1.1-fork.3
+
+- 登录方式合并成一个入口：Outlook 账号的高级设置里，「设备码登录 / 浏览器登录（自有的 Entra 桌面应用）/ Thunderbird 兼容模式」现在在同一个「Outlook 登录方式」下拉里选择；Gmail 账号同名下拉列出「自己的 Google 桌面应用 / Thunderbird 兼容模式」。原先独立的兼容模式复选框已移除，警示与说明只在选中兼容模式后出现。
+- Sign-in method is one control now: for Outlook, "device code", "browser sign-in (your own Entra desktop app)" and "Thunderbird compatibility mode" share the single **Outlook sign-in method** dropdown; for Gmail the same dropdown lists "your own Google desktop app" and "Thunderbird compatibility mode". The separate compatibility checkbox is gone, and its warning and hint appear only while compatibility mode is selected.
+
 ## 1.1.1-fork.2
 
 - 合并上游 1.1.1 后恢复 Thunderbird 兼容模式：每个 Outlook / Gmail OAuth 账号卡片的高级设置新增默认关闭的「Thunderbird 兼容模式」开关。Outlook 开启后以 `oauthFlow: thunderbird` 使用 Mozilla 为 Thunderbird 注册的公共客户端（无需自有应用 ID）；Gmail 开启后使用 Mozilla 的 Google 桌面应用注册（无需自有 Google 客户端 ID），关闭后仍使用自己的 Google 桌面应用。兼容模式走浏览器回环登录，同意页显示 Thunderbird；浏览器不在 DSH 本机时可粘贴回调地址，切换后需重新登录。仅建议在正常登录被组织拦截时使用，组织仍需放行 Thunderbird。
