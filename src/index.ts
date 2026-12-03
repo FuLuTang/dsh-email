@@ -79,7 +79,7 @@ export function installEmailApplication(ctx:any,config:Config={},dependencies:Ma
   installScheduleApproval(ctx,drafts)
 }
 
-export { clampInt, defaultDownloadDir, EMAIL_PASSWORD_ENV, isOAuth2Account, OUTLOOK_OAUTH2_CLIENT_ID, OUTLOOK_PROVIDER, parseAccountsYaml, parseServerPresets, presetNamesIn, providerNames, PROVIDER_NAMES, resolveEmailConfig, resolveEmailSettings, serializeAccountsYaml } from './config.js'
+export { clampInt, defaultDownloadDir, EMAIL_PASSWORD_ENV, isOAuth2Account, OUTLOOK_OAUTH2_CLIENT_ID, OUTLOOK_PROVIDER, OWA_ATTACHMENT_BYTES, OWA_PROVIDER, parseAccountsYaml, parseServerPresets, presetNamesIn, providerNames, PROVIDER_NAMES, resolveEmailConfig, resolveEmailSettings, serializeAccountsYaml } from './config.js'
 export type { AuthKind, OAuthFlow, ResolvedEmailConfig } from './config.js'
 export {
   ACCESS_TOKEN_MARGIN_MS, classifyOAuthFailure, clearTokenFor, clientIdOf, DEVICE_CODE_URL, getFreshAccessToken,
@@ -101,6 +101,12 @@ export { ContactsStore, ContactsError, MAX_AUTO_CONTACTS, MAX_CONTACTS, contactM
 export type { ContactAddress, ContactObserveResult, ContactSaveInput, EmailContact } from './contacts.js'
 export { AgentMailClient } from './agentmail.js'
 export { Pop3Client } from './pop3.js'
+export { OwaMailService, OWA_CONNECT_HINT, owaConnection } from './owa-mail.js'
+export type { OwaClientLike, OwaMailDependencies } from './owa-mail.js'
+export { OwaClient, OwaError, OwaSessionExpiredError } from './owa-client.js'
+export type { OwaAddress, OwaAttachmentContent, OwaAttachmentInfo, OwaErrorCode, OwaFolder, OwaItemSummary, OwaMessage, OwaOutgoing, OwaOutgoingAttachment, OwaPage } from './owa-client.js'
+export { deleteOwaSession, markOwaSessionExpired, OwaSessionError, owaSessionStatus, parseOwaCurl, readOwaSession, writeOwaSession } from './owa-session.js'
+export type { OwaSessionMaterial, OwaSessionStatus } from './owa-session.js'
 export { EmailService } from './mail-service.js'
 export { EmailMailboxBackend, installEmailMailbox, MAILBOX_ROUTE } from './mailbox-web.js'
 export { prepareMailBody, sanitizeOutgoingHtml } from './outgoing-body.js'

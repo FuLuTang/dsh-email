@@ -1,5 +1,6 @@
 import { EmailPool } from './mail-client.js';
 import { type MessageRef } from './agentmail.js';
+import { type OwaMailDependencies } from './owa-mail.js';
 import type { Pop3WireOptions } from './pop3-wire.js';
 import type { ResolvedEmailSettings } from './config.js';
 import type { EmailFoldersResult, EmailReplyMode, EmailReplyResult, EmailMarkAction, EmailSearchOptions, InlineAttachmentRef } from './types.js';
@@ -17,6 +18,8 @@ export interface MailDependencies {
     pop3?: Pop3WireOptions;
     fetch?: typeof fetch;
     download?: typeof downloadPublicBytes;
+    /** Outlook-web client and session lookup; tests and embedders may replace them. */
+    owa?: Omit<OwaMailDependencies, 'fetch'>;
 }
 /** Route accounts independently. IMAP's numeric UIDs retain their original meaning. */
 export declare class EmailService {
@@ -25,6 +28,7 @@ export declare class EmailService {
     private imap;
     private api;
     private pop3;
+    private owa;
     constructor(settings: ResolvedEmailSettings, dependencies?: MailDependencies);
     get withImap(): EmailPool['withImap'];
     previewTrash(account: string, folder: string, uids: number[], target?: string, signal?: AbortSignal): Promise<import("./types.js").EmailMovePreview>;
@@ -40,6 +44,9 @@ export declare class EmailService {
     private name;
     private usesApi;
     private usesPop3;
+    /** Folder-level IMAP operations have no Outlook-web counterpart here; say so plainly. */
+    private rejectOwa;
+    private usesOwa;
     private number;
     private folder;
     replyOptions(account?: string, options?: ReplyOptions): ReplyOptions;

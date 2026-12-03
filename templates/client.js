@@ -181,6 +181,12 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
          * 双下划线包起来，避免和 serverPresets 里的预设名撞车（预设编辑器会拒绝同名）。
          */
         const CUSTOM_SERVER_PROVIDER = "__custom__";
+        /**
+         * Outlook on the web channel: the account replays the HTTP requests the Outlook web
+         * app itself sends, using a session the user copies out of DevTools as a cURL
+         * command. It has no IMAP/SMTP endpoints, password or OAuth client id.
+         */
+        const OWA_PROVIDER = "owa";
         const EMPTY = {
             provider: "",
             user: "",
@@ -3869,6 +3875,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
         function providerOptions(presets) {
             const out = PROVIDERS.map(([value, labelKey]) => ({ value, label: t(labelKey) }));
             out.push({ value: "agentmail", label: "AgentMail (US API)" }, { value: "agentmail-eu", label: "AgentMail (EU API)" });
+            out.push({ value: OWA_PROVIDER, label: dt("Outlook 网页（实验）", "Outlook on the web (experimental)") });
             // 内网/自建服务器没有预设名可用：选中它以后端点在卡片里直接填，
             // 账号的 imap/smtp 段就是端点的存放处。
             out.push({ value: CUSTOM_SERVER_PROVIDER, label: t("provider.customServer") });
@@ -3919,7 +3926,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
             const custom = next === CUSTOM_SERVER_PROVIDER;
             return Object.assign({}, draft, {
                 provider: next,
-                receiveProtocol: custom || next.startsWith('agentmail')
+                receiveProtocol: custom || next.startsWith('agentmail') || next === OWA_PROVIDER
                     ? (custom && draft.receiveProtocol === 'pop3' ? 'pop3' : 'imap')
                     : draft.receiveProtocol,
                 imap: custom ? { host: "", port: 993, secure: true } : undefined,
@@ -3952,11 +3959,12 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 originalName: draft.originalName,
                 user: draft.user,
                 inboxFolder: draft.inboxFolder,
-                saveSent: draft.receiveProtocol !== 'pop3' && !String(draft.provider || '').startsWith('agentmail') && draft.saveSent === true,
+                saveSent: draft.receiveProtocol !== 'pop3' && !String(draft.provider || '').startsWith('agentmail') && draft.provider !== OWA_PROVIDER && draft.saveSent === true,
                 sentFolder: draft.sentFolder || '',
             };
             const endpoint = value => ({host:String(value?.host || '').trim(),...(String(value?.port ?? '') !== '' ? {port:Number(value.port)} : {}),secure:value?.secure !== false});
-            if (draft.receiveProtocol !== undefined) input.receiveProtocol = draft.receiveProtocol;
+            // An Outlook on the web account has no mail protocol of its own to pin.
+            if (draft.receiveProtocol !== undefined && draft.provider !== OWA_PROVIDER) input.receiveProtocol = draft.receiveProtocol;
             if (draft.receiveProtocol === 'pop3') {
                 input.pop3 = endpoint(draft.pop3);
                 // Send an explicit blank host when the user clears the SMTP endpoint.
@@ -4058,6 +4066,8 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
          * presets.custom（值还是 undefined，端点要等下一次快照），它已经是合法预设了。
          */
         function accountSummary(draft, presets) {
+            if (draft.provider === OWA_PROVIDER)
+                return { label: dt("Outlook 网页（实验）", "Outlook on the web (experimental)"), isCustom: false };
             if (draft.provider === "agentmail" || draft.provider === "agentmail-eu")
                 return { label: draft.provider === "agentmail-eu" ? "AgentMail EU" : "AgentMail US", isCustom: false };
             const provider = draft.provider || "";
@@ -4082,6 +4092,8 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
          * 保存后的新快照优先，避免自定义预设更新后继续显示旧地址。
          */
         function providerMetaText(draft, presets, cards) {
+            if (draft.provider === OWA_PROVIDER)
+                return dt("Outlook 网页会话", "Outlook on the web session");
             if (draft.provider === "agentmail" || draft.provider === "agentmail-eu")
                 return draft.provider === "agentmail-eu" ? "AgentMail · api.agentmail.eu" : "AgentMail · api.agentmail.to";
             const provider = String(draft.provider || "").trim();
@@ -4545,6 +4557,95 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
             ]);
         }
         /**
+         * Connection state of an Outlook on the web account. The saved card snapshot is the
+         * source of truth; `local` is the result of a connect/disconnect click that the next
+         * snapshot has not caught up with yet.
+         */
+        function owaViewOf(draft, cards, local) {
+            const live = (cards || []).filter((c) => String(c.name) === String(draft.name))[0] || null;
+            const saved = live !== null && providerOfCard(live) === OWA_PROVIDER ? live : null;
+            const override = local && typeof local.connected === "boolean" ? local : null;
+            return {
+                connected: override ? override.connected : saved !== null && saved.owaConnected === true,
+                capturedAt: override
+                    ? String(override.capturedAt || "")
+                    : saved !== null && typeof saved.owaCapturedAt === "string" ? saved.owaCapturedAt : "",
+                hint: saved !== null && typeof saved.owaHint === "string" ? saved.owaHint : "",
+            };
+        }
+        /**
+         * Connection panel of an Outlook on the web account: a short guide for copying the
+         * cURL command out of DevTools, the paste box and the connect / disconnect actions.
+         * Stateless on purpose: the editor owns the pasted text and the request progress.
+         */
+        function OwaConnectPanel(props) {
+            const owa = props.owa || { connected: false, capturedAt: "", hint: "" };
+            const busy = String(props.busy || "");
+            const disabled = props.disabled === true || busy !== "";
+            const curl = String(props.curl || "");
+            const pasted = curl.trim();
+            const privacy = h("div", { className: "dshe-hint dshe-owa-privacy" }, dt("会话只保存在本机的插件配置里，过期后需要重新复制一次 cURL。cURL 里带着你的登录 Cookie，等同于账号的登录凭据：不要发给别人，也不要贴到聊天或工单里。", "The session is stored only in this machine's plugin configuration; once it expires, copy the cURL command again. The cURL command carries your sign-in cookies and is as sensitive as your account credentials: never send it to anyone or paste it into a chat or ticket."));
+            const error = props.error
+                ? h("div", { className: "dshe-alert error dshe-owa-error", role: "alert" }, props.error)
+                : null;
+            if (owa.connected) {
+                return h("div", { className: "dshe-oauth dshe-owa is-connected", role: "group", "aria-label": dt("Outlook 网页连接", "Outlook on the web connection") }, [
+                    h("div", { className: "dshe-oauth-head dshe-oauth-ok dshe-owa-status" }, owa.capturedAt
+                        ? dt("已连接，会话获取于 " + formatDate(owa.capturedAt), "Connected · session captured " + formatDate(owa.capturedAt))
+                        : dt("已连接", "Connected")),
+                    h("div", { className: "dshe-hint dshe-owa-expiry" }, dt("会话过期后，读信、发信或「检查会话」会提示失效：点「断开」，再按步骤重新复制一次 cURL 粘贴即可。", "Once the session expires, reading, sending or Check session reports it: click Disconnect, then copy the cURL command again and paste it.")),
+                    privacy,
+                    error,
+                    h("div", { className: "dshe-oauth-actions" }, [
+                        h("button", {
+                            type: "button",
+                            className: "dshe-btn dshe-owa-disconnect",
+                            "aria-label": dt("断开 Outlook 网页会话", "Disconnect the Outlook on the web session"),
+                            disabled,
+                            onClick: () => { if (props.onDisconnect) props.onDisconnect(); },
+                        }, busy === "disconnect" ? dt("正在断开…", "Disconnecting…") : dt("断开", "Disconnect")),
+                    ]),
+                ]);
+            }
+            const steps = [
+                dt("用 Chrome 或 Edge 打开 Outlook 网页（outlook.office.com 或学校给的地址），正常登录并进入收件箱。", "Open Outlook on the web in Chrome or Edge (outlook.office.com or your school's address), sign in as usual and open the inbox."),
+                dt("按 F12 打开开发者工具，切到「网络」（Network）面板，在筛选框输入 service.svc，然后在网页里点开任意一封邮件。", "Press F12 to open DevTools, switch to the Network panel, type service.svc into the filter box, then open any message in the page."),
+                dt("右键任意一条 service.svc?action=… 请求 →「复制」→「复制为 cURL」（Windows 上选 bash 版本）。", "Right-click any service.svc?action=… request → Copy → Copy as cURL (choose the bash variant on Windows)."),
+                dt("回到这里，粘贴到下面的输入框，点「连接」。", "Come back here, paste it into the box below and click Connect."),
+            ];
+            return h("div", { className: "dshe-oauth dshe-owa", role: "group", "aria-label": dt("Outlook 网页连接", "Outlook on the web connection") }, [
+                h("div", { className: "dshe-oauth-head dshe-owa-status" }, dt("未连接。这个通道借用你在浏览器里已登录的 Outlook 网页会话收发邮件，不需要密码，也不需要第三方应用授权。", "Not connected. This channel reuses the Outlook on the web session you are signed in to in your browser; no password or third-party app consent is needed.")),
+                owa.hint ? h("div", { className: "dshe-alert warn dshe-owa-hint" }, emailError(owa.hint)) : null,
+                h("ol", { className: "dshe-owa-steps", "aria-label": dt("如何复制 cURL", "How to copy the cURL command"), style: { margin: "4px 0", paddingLeft: "1.4em" } }, steps.map((text, index) => h("li", { key: index }, text))),
+                h("div", { className: "dshe-field" }, [
+                    h("textarea", {
+                        className: "dshe-owa-curl",
+                        "aria-label": dt("从 DevTools 复制的 cURL", "cURL command copied from DevTools"),
+                        rows: 5,
+                        value: curl,
+                        disabled,
+                        spellCheck: false,
+                        autoComplete: "off",
+                        placeholder: dt("在此粘贴从 Chrome/Edge DevTools 复制的 cURL（以 curl 'https://outlook…' 开头）", "Paste the cURL command copied from Chrome/Edge DevTools here (it starts with curl 'https://outlook…')"),
+                        onChange: (e) => { if (props.onCurl) props.onCurl(e.target.value); },
+                    }),
+                ]),
+                pasted !== "" && !/^curl(\.exe)?\s/i.test(pasted)
+                    ? h("div", { className: "dshe-alert warn dshe-owa-format" }, dt("这段内容看起来不是 cURL 命令，请确认选的是「复制为 cURL」。", "This does not look like a cURL command; make sure you chose “Copy as cURL”."))
+                    : null,
+                error,
+                privacy,
+                h("div", { className: "dshe-oauth-actions" }, [
+                    h("button", {
+                        type: "button",
+                        className: "dshe-btn primary dshe-owa-connect",
+                        disabled: disabled || pasted === "",
+                        onClick: () => { if (props.onConnect && pasted !== "") props.onConnect(pasted); },
+                    }, busy === "connect" ? dt("正在连接…", "Connecting…") : dt("连接", "Connect")),
+                ]),
+            ]);
+        }
+        /**
          * 账号卡片编辑器。YAML 仍然是唯一的真相源，但改动是「编辑即保存」：每次改动都
          * 把 {卡片快照, 默认账号} 抛给父级，由父级统一 serializeAccounts + 防抖落盘。
          * 卡片自己不再写 YAML，也不再区分「已写入 / 未写入」。
@@ -4578,6 +4679,10 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
             const [discovering, setDiscovering] = React.useState("");
             const [discoverPreview, setDiscoverPreview] = React.useState({});
             const [advOpen, setAdvOpen] = React.useState({});
+            // Outlook on the web: pasted cURL text and connect/disconnect progress per account.
+            // Neither is configuration; the pasted session goes straight to the backend.
+            const [owaCurl, setOwaCurl] = React.useState({});
+            const [owaLocal, setOwaLocal] = React.useState({});
             const discoverSeqRef = React.useRef({});
             const listKey = cards.map((c) => String(c.name) + ":" + c.isDefault).join("|") + "|" + (detail.defaultAccount || "");
             React.useEffect(() => {
@@ -4866,7 +4971,76 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
             /** 换服务商 = 换一套凭证：进行中的登录会话跟着作废。 */
             const changeProvider = (name, provider) => {
                 cancelOauth(name);
+                forgetOwa(name);
                 patchDraft(name, applyPreset(draftsRef.current[name], provider));
+            };
+            const patchOwa = (name, patch) => {
+                setOwaLocal((cur) => Object.assign({}, cur, { [name]: Object.assign({}, cur[name], patch) }));
+            };
+            const forgetOwa = (name) => {
+                setOwaLocal((cur) => {
+                    if (!Object.prototype.hasOwnProperty.call(cur, name)) return cur;
+                    const next = Object.assign({}, cur);
+                    delete next[name];
+                    return next;
+                });
+                setOwaCurl((cur) => {
+                    if (!Object.prototype.hasOwnProperty.call(cur, name)) return cur;
+                    const next = Object.assign({}, cur);
+                    delete next[name];
+                    return next;
+                });
+            };
+            /** After a reload the snapshot is authoritative again; drop the click-time override. */
+            const reloadOwa = async (name) => {
+                if (typeof props.onReload !== "function")
+                    return;
+                try {
+                    await props.onReload();
+                }
+                catch (e) { /* the parent's status bar reports reload failures */ }
+                setOwaLocal((cur) => {
+                    if (!cur[name]) return cur;
+                    const next = Object.assign({}, cur, { [name]: Object.assign({}, cur[name]) });
+                    delete next[name].connected;
+                    delete next[name].capturedAt;
+                    return next;
+                });
+            };
+            const connectOwa = async (name, curl) => {
+                patchOwa(name, { busy: "connect", error: "" });
+                // The backend looks the account up by name, so the card must be on disk first.
+                await ensureSaved();
+                try {
+                    const body = await apiOauth("owaConnect", { account: name, curl });
+                    if (!body.ok || body.connected === false) {
+                        patchOwa(name, { busy: "", error: oauthErrorMessage(body, dt("连接失败，请重新复制一次 cURL 再试。", "Could not connect; copy the cURL command again and retry.")) });
+                        return;
+                    }
+                    setOwaCurl((cur) => { const next = Object.assign({}, cur); delete next[name]; return next; });
+                    patchOwa(name, { busy: "", error: "", connected: true, capturedAt: typeof body.capturedAt === "string" ? body.capturedAt : new Date().toISOString() });
+                    setNotice({ kind: "success", text: dt("Outlook 网页会话已连接。", "Outlook on the web session connected.") });
+                    await reloadOwa(name);
+                }
+                catch (e) {
+                    patchOwa(name, { busy: "", error: emailError(e) });
+                }
+            };
+            const disconnectOwa = async (name) => {
+                patchOwa(name, { busy: "disconnect", error: "" });
+                try {
+                    const body = await apiOauth("owaDisconnect", { account: name });
+                    if (!body.ok) {
+                        patchOwa(name, { busy: "", error: oauthErrorMessage(body, dt("断开失败，请重试。", "Could not disconnect; please retry.")) });
+                        return;
+                    }
+                    patchOwa(name, { busy: "", error: "", connected: false, capturedAt: "" });
+                    setNotice({ kind: "success", text: dt("已断开 Outlook 网页会话。", "Outlook on the web session disconnected.") });
+                    await reloadOwa(name);
+                }
+                catch (e) {
+                    patchOwa(name, { busy: "", error: emailError(e) });
+                }
             };
             const discoverSourceLabel = (source) => {
                 if (source === "builtin-domain") return dt("内置服务商", "Built-in");
@@ -5059,6 +5233,15 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                     }));
                     return;
                 }
+                // Outlook on the web: "test" means "is the saved session still usable".
+                // Without a session there is nothing to check, so say what to do instead.
+                const owaTest = draftsRef.current[draftName]?.provider === OWA_PROVIDER;
+                if (owaTest && !owaViewOf(draftsRef.current[draftName], cards, owaLocal[draftName]).connected) {
+                    setRowStatus((cur) => Object.assign({}, cur, {
+                        [draftName]: { kind: "error", text: dt("还没有连接 Outlook 网页会话：请先按步骤粘贴 cURL 并点「连接」。", "No Outlook on the web session yet: paste the cURL command as described and click Connect first.") },
+                    }));
+                    return;
+                }
                 setBusy(draftName);
                 setRowStatus((cur) => Object.assign({}, cur, { [draftName]: { kind: "busy", text: t("card.testing") } }));
                 try {
@@ -5070,7 +5253,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                     setRowStatus((cur) => Object.assign({}, cur, {
                         [draftName]: {
                             kind: "success",
-                            text: result.apiHost ? dt("API 连接成功 · ", "API connected · ") + result.apiHost : result.protocol === 'POP3' ? dt('POP3 收信连接成功 · ', 'POP3 connected · ') + result.imapHost + ':' + result.imapPort + dt('；本次未测试 SMTP 发信', '; SMTP sending was not tested') : t("card.testOk", { ms: result.ms, host: result.imapHost, port: result.imapPort }),
+                            text: owaTest ? dt("会话可用", "Session is valid") + (typeof result.ms === "number" ? " (" + result.ms + " ms)" : "") : result.apiHost ? dt("API 连接成功 · ", "API connected · ") + result.apiHost : result.protocol === 'POP3' ? dt('POP3 收信连接成功 · ', 'POP3 connected · ') + result.imapHost + ':' + result.imapPort + dt('；本次未测试 SMTP 发信', '; SMTP sending was not tested') : t("card.testOk", { ms: result.ms, host: result.imapHost, port: result.imapPort }),
                         },
                     }));
                 }
@@ -5171,7 +5354,10 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                     const renamed = draft.name !== name;
                     const busyHere = busy === name;
                     const view = oauthViewOf(draft, cards);
-                    const oauthCard = view.isOauth;
+                    const owaCard = draft.provider === OWA_PROVIDER;
+                    const owa = owaCard ? owaViewOf(draft, cards, owaLocal[name]) : null;
+                    // An Outlook on the web account never shows the OAuth sign-in area.
+                    const oauthCard = view.isOauth && !owaCard;
                     const oauthSession = oauthCard ? (oauth[name] || null) : null;
                     const oauthLive = oauthLoginState(draft, oauthSession, view);
                     /** 卡片的登录态显示：服务端字段说了算，进行中的会话盖过它。 */
@@ -5188,6 +5374,9 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                             oauthCard
                                 ? h("span", { className: "dshe-acc-badge" + (view.oauthState === "logged-in" ? " is-oauth" : " todo") }, oauthLabel)
                                 : null,
+                            owaCard
+                                ? h("span", { className: "dshe-acc-badge dshe-owa-badge" + (owa.connected ? " is-oauth" : " todo") }, owa.connected ? dt("已连接", "Connected") : dt("未连接", "Not connected"))
+                                : null,
                             isDefault ? h("span", { className: "dshe-acc-badge is-default" }, t("card.defaultBadge")) : null,
                             accountIncomplete(draft) ? h("span", { className: "dshe-acc-badge todo" }, t("card.incomplete")) : null,
                             renamed ? h("span", { className: "dshe-acc-badge todo dshe-acc-warn" }, t("card.renamedBadge")) : null,
@@ -5202,7 +5391,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                                     className: "dshe-btn",
                                     disabled: busy !== "" || draft.name === "",
                                     onClick: () => testCard(draft.name),
-                                }, busyHere ? t("card.testing") : t("card.testConnect")),
+                                }, busyHere ? t("card.testing") : owaCard ? dt("检查会话", "Check session") : t("card.testConnect")),
                                 h("button", {
                                     type: "button",
                                     className: "dshe-btn",
@@ -5370,7 +5559,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                                         ]);
                                     })),
                                     // Row 3 (核心认证区)：OAuth 方式选择器（如适用） + 授权码/OAuth 面板 + 发件显示名
-                                    (oauthCard || authKindOf(draft.provider) === "oauth2" || draft.provider === 'gmail')
+                                    !owaCard && (oauthCard || authKindOf(draft.provider) === "oauth2" || draft.provider === 'gmail')
                                         ? h("div", { className: "dshe-field" }, [
                                             h("label", null, t("card.authKindLabel")),
                                             h(W.SettingsChoice, null, h("select", {
@@ -5391,7 +5580,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                                             h("div", { className: "dshe-hint" }, draft.provider==='gmail'?dt('Google OAuth 需要自己的桌面应用客户端；应用密码是否可用取决于账号策略。','Google OAuth requires your own Desktop app client; app-password availability depends on account policy.'):t("card.authKindHint")),
                                         ])
                                         : null,
-                                    !oauthCard && h("div", {
+                                    !oauthCard && !owaCard && h("div", {
                                         className: "dshe-field",
                                         style: draft.provider?.startsWith("agentmail") ? { gridColumn: "1 / -1" } : undefined,
                                     }, [
@@ -5407,7 +5596,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                                             ? t("card.passwordSaved")
                                             : draft.provider?.startsWith("agentmail") ? dt("从 AgentMail 控制台取得 API Key。API Key 保存在本机账号配置中，由 DSH 后端调用所选区域的 API。", "Use an API key from the AgentMail console. The key is stored in the local account configuration; the DSH backend calls the selected region.") : t("card.passwordHint")),
                                     ]),
-                                    !draft.provider?.startsWith("agentmail") && h("div", {
+                                    !draft.provider?.startsWith("agentmail") && !owaCard && h("div", {
                                         className: "dshe-field",
                                         style: (!oauthCard && (authKindOf(draft.provider) === "oauth2" || draft.provider === 'gmail')) ? { gridColumn: "1 / -1" } : undefined,
                                     }, [
@@ -5416,6 +5605,17 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                                         h("div", { className: "dshe-hint" }, t("card.senderNameHint")),
                                     ]),
                                     // OAuth2 的服务商没有密码可填：登录面板占满整行。
+                                    // Outlook on the web: the pasted session replaces every credential field.
+                                    owaCard && h(OwaConnectPanel, {
+                                        owa,
+                                        curl: owaCurl[name] || "",
+                                        busy: owaLocal[name]?.busy || "",
+                                        error: owaLocal[name]?.error || "",
+                                        disabled: busy !== "",
+                                        onCurl: (v) => setOwaCurl((cur) => Object.assign({}, cur, { [name]: v })),
+                                        onConnect: (text) => connectOwa(name, text),
+                                        onDisconnect: () => disconnectOwa(name),
+                                    }),
                                     oauthCard && h(OauthLoginPanel, {
                                         draft: draft,
                                         view: view,
@@ -5432,7 +5632,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                                     }),
                                     // Row 4 (collapsed advanced area): incoming protocol, proxy,
                                     // login alias, folder, and the Thunderbird compatibility switch.
-                                    !draft.provider?.startsWith("agentmail") && (() => {
+                                    !draft.provider?.startsWith("agentmail") && !owaCard && (() => {
                                         const googleCard = draft.provider === 'gmail' || draft.oauthProvider === 'google';
                                         const outlookCard = oauthCard && !googleCard;
                                         // Thunderbird compatibility mode owns the account's oauthFlow

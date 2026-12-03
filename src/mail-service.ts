@@ -6,6 +6,7 @@ import {
 } from './mail-client.js'
 import { AgentMailClient, type MessageRef } from './agentmail.js'
 import { Pop3Client } from './pop3.js'
+import { OwaMailService, type OwaMailDependencies } from './owa-mail.js'
 import type { Pop3WireOptions } from './pop3-wire.js'
 import type { ResolvedEmailSettings } from './config.js'
 import type {
@@ -32,6 +33,8 @@ export interface MailDependencies {
   pop3?: Pop3WireOptions
   fetch?: typeof fetch
   download?: typeof downloadPublicBytes
+  /** Outlook-web client and session lookup; tests and embedders may replace them. */
+  owa?: Omit<OwaMailDependencies, 'fetch'>
 }
 /** Route accounts independently. IMAP's numeric UIDs retain their original meaning. */
 export class EmailService {
@@ -39,6 +42,7 @@ export class EmailService {
   private imap: EmailPool
   private api: AgentMailClient
   private pop3: Pop3Client
+  private owa: OwaMailService
   constructor(
     private settings: ResolvedEmailSettings,
     dependencies: MailDependencies = {},
@@ -46,6 +50,7 @@ export class EmailService {
     this.locale = dependencies.replyLocale ?? (() => undefined)
     this.imap = new EmailPool(settings)
     this.pop3 = new Pop3Client(settings, dependencies.pop3)
+    this.owa = new OwaMailService(settings, { ...dependencies.owa, ...(dependencies.fetch ? { fetch: dependencies.fetch } : {}) })
     this.api = new AgentMailClient(
       settings,
       dependencies.fetch,
@@ -56,35 +61,42 @@ export class EmailService {
     return this.imap.withImap.bind(this.imap)
   }
   previewTrash(account: string, folder: string, uids: number[], target?: string, signal?: AbortSignal) {
+    this.rejectOwa(account, '批量移入废纸篓')
     if (this.settings.accounts.get(account)?.transport) throw new Error('移入废纸篓仅支持 IMAP 账号 / Trash is available for IMAP accounts')
     return this.imap.previewTrash(account, folder, uids, target, signal)
   }
   moveMessages(account: string, folder: string, uids: number[], target: string, uidValidity: number, signal?: AbortSignal) {
+    this.rejectOwa(account, '批量移入废纸篓')
     if (this.settings.accounts.get(account)?.transport) throw new Error('移入废纸篓仅支持 IMAP 账号 / Trash is available for IMAP accounts')
     return this.imap.moveMessages(account, folder, uids, target, uidValidity, signal)
   }
   createFolder(account: string, path: string, signal?: AbortSignal) {
     account = this.name(account)
+    this.rejectOwa(account, '新建文件夹')
     if (this.settings.accounts.get(account)?.transport) throw new Error('新建文件夹仅支持 IMAP 账号 / Folders are only available for IMAP accounts')
     return this.imap.createFolder(account, path, signal)
   }
   previewFolderMutation(account: string, path: string, action: 'delete' | 'purge', signal?: AbortSignal) {
     account = this.name(account)
+    this.rejectOwa(account, '文件夹管理')
     if (this.settings.accounts.get(account)?.transport) throw new Error('文件夹管理仅支持 IMAP 账号 / Folders are only available for IMAP accounts')
     return this.imap.previewFolderMutation(account, path, action, signal)
   }
   deleteFolder(account: string, path: string, expected: FolderMutationSnapshot, signal?: AbortSignal) {
     account = this.name(account)
+    this.rejectOwa(account, '删除文件夹')
     if (this.settings.accounts.get(account)?.transport) throw new Error('删除文件夹仅支持 IMAP 账号 / Folders are only available for IMAP accounts')
     return this.imap.deleteFolder(account, path, expected, signal)
   }
   renameFolder(account: string, path: string, newPath: string, signal?: AbortSignal) {
     account = this.name(account)
+    this.rejectOwa(account, '重命名文件夹')
     if (this.settings.accounts.get(account)?.transport) throw new Error('重命名文件夹仅支持 IMAP 账号 / Folders are only available for IMAP accounts')
     return this.imap.renameFolder(account, path, newPath, signal)
   }
   purgeFolder(account: string, path: string, expected: FolderMutationSnapshot, signal?: AbortSignal) {
     account = this.name(account)
+    this.rejectOwa(account, '清空文件夹')
     if (this.settings.accounts.get(account)?.transport) throw new Error('清空文件夹仅支持 IMAP 账号 / Folders are only available for IMAP accounts')
     return this.imap.purgeFolder(account, path, expected, signal)
   }
@@ -102,6 +114,12 @@ export class EmailService {
     )
   }
   private usesPop3(account?: string) { return this.settings.accounts.get(this.name(account))?.transport === 'pop3' }
+  /** Folder-level IMAP operations have no Outlook-web counterpart here; say so plainly. */
+  private rejectOwa(account: string | undefined, what: string) {
+    if (this.settings.accounts.get(account || this.settings.defaultAccount)?.transport === 'owa')
+      throw new Error('Outlook 网页通道暂不支持' + what + '；单封邮件可用 email_mark action=move 移动 / ' + what + ' is not available for Outlook web accounts')
+  }
+  private usesOwa(account?: string) { return this.settings.accounts.get(this.name(account))?.transport === 'owa' }
   private number(uid: MessageRef) {
     // Tool/JSON callers can preserve an IMAP UID as a decimal string. Normalize
     // only after selecting IMAP, so AgentMail IDs remain opaque (including 001).
@@ -123,7 +141,9 @@ export class EmailService {
     // 同意之前就先准备这一封，用户还能拒绝；拒绝后原邮件仍是未读。所以这里必须
     // 显式 markRead:false，否则未读数、email_watch 与弹窗都会先被清掉。
     const name = this.name(account), cfg = this.settings.accounts.get(name)!, original = await this.read(name, uid, folder, signal, { markRead: false })
-    const built = buildReplyMessage({ ...original, messageId: '', references: '' }, mode, [cfg.user, cfg.authUser], text, to, this.replyOptions(name, options))
+    const built = this.usesOwa(name)
+      ? this.owa.built(original, mode, [cfg.user, cfg.authUser], text, to, this.replyOptions(name, options))
+      : buildReplyMessage({ ...original, messageId: '', references: '' }, mode, [cfg.user, cfg.authUser], text, to, this.replyOptions(name, options))
     return { ...built, account: name, cc: replyCc(built, cc), reply: { uid, folder: original.folder, ...(original.uidValidity ? { uidValidity: original.uidValidity } : {}), mode } }
   }
   list(
@@ -136,6 +156,7 @@ export class EmailService {
     until?: Date,
     signal?: AbortSignal,
   ) {
+    if (this.usesOwa(account)) return this.owa.list(this.name(account), folder, limit, offset, unread, since, until, signal)
     if (this.usesPop3(account)) return this.pop3.list(this.name(account), this.folder(account, folder), limit, offset, unread, since, until, signal)
     return this.usesApi(account)
       ? this.api.list(
@@ -171,6 +192,7 @@ export class EmailService {
     // 后台自动任务（mail-tasks）显式传 markRead:false：它们只是处理邮件，
     // 不能替用户把未读清掉。
     const markRead = options.markRead ?? this.settings.markReadOnOpen !== false
+    if (this.usesOwa(account)) return this.owa.read(this.name(account), uid, folder, signal, { markRead })
     if (this.usesPop3(account)) return this.pop3.read(this.name(account), uid, this.folder(account, folder), signal)
     return this.usesApi(account)
       ? this.api.read(
@@ -193,6 +215,10 @@ export class EmailService {
     signal?: AbortSignal,
     options: EmailSearchOptions = {},
   ) {
+    if (this.usesOwa(account)) {
+      if (options.headerScanOffset) throw new Error('Outlook 网页搜索使用 offset 分页，不使用 IMAP headerScanOffset')
+      return this.owa.search(this.name(account), query, folder, limit, offset, since, until, signal)
+    }
     if (this.usesPop3(account)) return this.pop3.search(this.name(account), query, this.folder(account, folder), limit, offset, since, until, signal, options)
     if (this.usesApi(account) && options.headerScanOffset)
       throw new Error(
@@ -229,6 +255,7 @@ export class EmailService {
     target?: string,
     signal?: AbortSignal,
   ) {
+    if (this.usesOwa(account)) return this.owa.mark(this.name(account), folder, uid, action, target, signal)
     if (this.usesPop3(account)) throw new Error('POP3 不提供服务器已读、星标或移动状态；请使用 IMAP 进行这些操作')
     return this.usesApi(account)
       ? this.api.mark(
@@ -254,6 +281,7 @@ export class EmailService {
     signal?: AbortSignal,
     options: { refresh?: boolean } = {},
   ): Promise<EmailFoldersResult> {
+    if (this.usesOwa(account)) return this.owa.folders(this.name(account), subscribed, signal, options)
     if (this.usesPop3(account)) { signal?.throwIfAborted(); return { account: this.name(account), folders: [{ name: 'INBOX', path: 'INBOX', specialUse: '\\Inbox', subscribed: true, delimiter: '/', parentPath: '' }] } }
     if (!this.usesApi(account))
       return this.imap.folders(account, subscribed, signal, options)
@@ -278,6 +306,7 @@ export class EmailService {
   }
   readInlineAttachment(ref: InlineAttachmentRef, byteLimit: number, signal?: AbortSignal): Promise<Buffer> {
     const { account, folder, uid, uidValidity, index, attachment } = ref
+    if (this.usesOwa(account)) return this.owa.readInlineAttachment(account, uid, attachment, byteLimit, signal)
     if (this.usesPop3(account)) return this.pop3.readInlineAttachment(account, folder, uid, index, attachment.contentId, byteLimit, signal)
     if (this.usesApi(account)) throw new Error('此邮箱服务未提供内嵌附件的 Content-ID')
     return this.imap.readInlineAttachment(account, folder, this.number(uid), attachment, uidValidity, byteLimit, signal)
@@ -292,6 +321,7 @@ export class EmailService {
     byteLimit?: number,
     expectedValidity?: number,
   ) {
+    if (this.usesOwa(account)) return this.owa.downloadAttachment(this.name(account), folder, uid, index, workspace, signal, byteLimit)
     if (this.usesPop3(account)) return this.pop3.downloadAttachment(this.name(account), this.folder(account, folder), uid, index, workspace, signal, byteLimit)
     return this.usesApi(account)
       ? this.api.downloadAttachment(
@@ -324,6 +354,9 @@ export class EmailService {
     signal?: AbortSignal,
     html?: string,
   ) {
+    if (this.usesOwa(account)) {
+      return this.owa.sendPaths(this.name(account), to, subject, text ?? '', cc ?? '', paths ?? [], signal, html)
+    }
     if (!this.usesApi(account))
       return this.imap.send(account, to, subject, text, cc, paths, signal, html)
     const body = prepareMailBody(text, html)
@@ -355,6 +388,11 @@ export class EmailService {
     html?: string,
   ) {
     const body = prepareMailBody(text, html)
+    if (this.usesOwa(account)) {
+      const name = this.name(account)
+      return this.owa.send(name, to, subject, text, cc, attachments, signal, html,
+        reply ? { itemId: String(reply.uid), mode: reply.mode ?? 'reply' } : undefined)
+    }
     if (this.usesPop3(account) && reply) {
       const original = await this.pop3.original(this.name(account), reply.uid, this.folder(account, reply.folder), signal)
       if (!original.messageId) throw new Error('原邮件缺少 Message-ID，无法关联回复草稿；请新建草稿发送')
@@ -398,6 +436,10 @@ export class EmailService {
     signal?: AbortSignal,
     options: ReplyOptions = {},
   ): Promise<EmailReplyResult> {
+    if (this.usesOwa(account)) {
+      const name = this.name(account), cfg = this.settings.accounts.get(name)!
+      return this.owa.reply(name, folder, uid, mode, text, to, cc, signal, this.replyOptions(name, options), [cfg.user, cfg.authUser])
+    }
     if (this.usesPop3(account)) {
       const name = this.name(account), cfg = this.settings.accounts.get(name)!
       const original = await this.pop3.original(name, uid, this.folder(account, folder), signal)
@@ -457,11 +499,13 @@ export class EmailService {
   }
   unseenUids(...args: Parameters<EmailPool['unseenUids']>) {
     if (this.usesPop3(args[0])) throw new Error('POP3 使用独立 UIDL 新邮件游标，不提供服务器未读状态')
+    if (this.usesOwa(args[0])) throw new Error('Outlook 网页通道使用独立的新邮件游标，不提供 IMAP 数字 UID')
     if (this.usesApi(args[0])) throw new Error('AgentMail 使用独立的新邮件游标')
     return this.imap.unseenUids(...args)
   }
   fetchByUids(...args: Parameters<EmailPool['fetchByUids']>) {
     if (this.usesPop3(args[0])) throw new Error('POP3 请使用列表中的完整 uid，不使用 IMAP 数字 UID')
+    if (this.usesOwa(args[0])) throw new Error('Outlook 网页通道不支持 IMAP 数字 UID 批量读取，请使用列表中的 itemId')
     if (this.usesApi(args[0]))
       throw new Error(
         'AgentMail 不支持 IMAP 数字 UID 批量读取，请使用列表中的 message_id',
@@ -475,6 +519,7 @@ export class EmailService {
     scope: string,
     signal?: AbortSignal,
   ) {
+    if (this.usesOwa(account)) return this.owa.watch(this.name(account), folder, limit, scope, signal)
     if (this.usesPop3(account)) return this.pop3.watch(this.name(account), this.folder(account, folder), limit, scope, signal)
     return this.usesApi(account)
       ? this.api.watch(
@@ -493,5 +538,6 @@ export class EmailService {
     this.imap.dispose()
     this.api.clear()
     this.pop3.clear()
+    this.owa.clear()
   }
 }

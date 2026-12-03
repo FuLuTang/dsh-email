@@ -376,8 +376,17 @@ export function normalizeAttachmentLimit(value: unknown): number {
 }
 
 export function draftAttachmentLimit(configuredBytes: number, transport?: ResolvedEmailConfig['transport']): number {
-  return Math.min(configuredBytes, transport === 'agentmail' ? 4 * 1024 * 1024 : MAX_DRAFT_ATTACHMENT_BYTES)
+  return Math.min(configuredBytes, transport === 'agentmail' ? 4 * 1024 * 1024 : transport === 'owa' ? OWA_ATTACHMENT_BYTES : MAX_DRAFT_ATTACHMENT_BYTES)
 }
+
+/**
+ * The provider id of the Outlook-web channel: the account talks to the same
+ * service.svc endpoint the Outlook web page uses, with a session the user
+ * captured from their own browser. No IMAP/SMTP host, password or OAuth2.
+ */
+export const OWA_PROVIDER = 'owa'
+/** Outlook web rejects JSON request bodies much above this; keep attachments inside it. */
+export const OWA_ATTACHMENT_BYTES = 20 * 1024 * 1024
 
 /** Fully resolved, validated configuration for one account. */
 export interface ResolvedEmailConfig {
@@ -385,7 +394,7 @@ export interface ResolvedEmailConfig {
   sentFolder?: string
   replyLocale?: string
   replyTimeZone?: string
-  transport?: 'agentmail' | 'pop3'
+  transport?: 'agentmail' | 'pop3' | 'owa'
   pop3?: ImapConfig & { host: string; port: number; secure: boolean }
   apiBase?: 'https://api.agentmail.to' | 'https://api.agentmail.eu'
   user: string
@@ -725,7 +734,7 @@ function providerTable(custom: Record<string, ServerPreset>): Record<string, End
 
 /** Every name a `provider:` may legally use, built-ins first. */
 export function providerNames(custom: Record<string, ServerPreset> = {}): string[] {
-  const names: string[] = [...PROVIDER_NAMES, 'agentmail', 'agentmail-eu']
+  const names: string[] = [...PROVIDER_NAMES, 'agentmail', 'agentmail-eu', OWA_PROVIDER]
   for (const name of Object.keys(custom)) if (!names.includes(name)) names.push(name)
   return names
 }
@@ -793,6 +802,20 @@ function resolveAccount(
       imap: { host: '', port: 993, secure: true }, smtp: { host: '', port: 465, secure: true }, inboxFolder: 'INBOX',
       ...(acc.replyLocale ?? common.replyLocale ? {replyLocale:acc.replyLocale ?? common.replyLocale}:{}),
       ...(acc.replyTimeZone ?? common.replyTimeZone ? {replyTimeZone:acc.replyTimeZone ?? common.replyTimeZone}:{}) }
+  }
+  if (requested === OWA_PROVIDER) {
+    // The Outlook web channel authenticates with the captured browser session,
+    // stored outside the settings. Nothing here may demand a host, a password
+    // or an OAuth2 login; `user` only identifies the mailbox.
+    if (saveSent) throw new Error('Outlook 网页通道由服务器保存已发送邮件，不支持 saveSent IMAP 副本')
+    const user = String(acc.user ?? common.user ?? '').trim()
+    if (!/^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(user)) throw new Error(`邮件账号配置不完整：账号 "${name}" 的 Outlook 网页通道需要有效邮箱地址，请在「设置 → 邮件」补全。`)
+    const senderName = String(acc.senderName ?? common.senderName ?? '').trim()
+    return { saveSent: false, transport: 'owa', user, senderName, authUser: user, authPassword: '', password: '', authKind: 'password',
+      imap: { host: '', port: 993, secure: true }, smtp: { host: '', port: 465, secure: true },
+      inboxFolder: String(acc.inboxFolder ?? '').trim() || 'INBOX',
+      ...(acc.replyLocale ?? common.replyLocale ? { replyLocale: (acc.replyLocale ?? common.replyLocale)!.trim() } : {}),
+      ...(acc.replyTimeZone ?? common.replyTimeZone ? { replyTimeZone: (acc.replyTimeZone ?? common.replyTimeZone)!.trim() } : {}) }
   }
   if (requested !== undefined && preset === undefined) {
     throw new Error(`dsh-email：账号 "${name}" 的 provider "${requested}" 未知，可选：${known.join('/')}；或省略 provider 直接填 imap.host 与 smtp.host`)

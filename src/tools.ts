@@ -4,6 +4,7 @@ import { open, stat } from 'node:fs/promises'
 import { clampInt, PROVIDER_PRESETS } from './config.js'
 import { messageOf } from './mail-client.js'
 import { NOT_LOGGED_IN_MESSAGE, oauth2StateOf } from './oauth2.js'
+import { OWA_CONNECT_HINT, owaConnection } from './owa-mail.js'
 import type { EmailRuntime } from './runtime.js'
 import type { EmailDraftBackend } from './draft-web.js'
 import { takeReplyAuthorization, takeFolderAuthorization } from './approval.js'
@@ -171,7 +172,7 @@ export function buildEmailTools(runtime: Pick<EmailRuntime, 'getPool' | 'getEffe
       async execute(rawArgs: unknown, exec: unknown) {
         const args = rawArgs as EmailReadArgs
         if (!validUid(args.uid)) {
-          throw new Error('uid 必须是正整数（IMAP）或 email_list 返回的字符串邮件标识（AgentMail）')
+          throw new Error('uid 必须是正整数（IMAP）或 email_list 返回的字符串邮件标识（AgentMail / Outlook 网页）')
         }
         return await getPool().read(args.account, args.uid, args.folder?.trim() || '', executionSignal(exec))
       }
@@ -188,7 +189,7 @@ export function buildEmailTools(runtime: Pick<EmailRuntime, 'getPool' | 'getEffe
       async execute(rawArgs: unknown, exec: unknown) {
         const args = rawArgs as EmailMarkArgs
         if (!validUid(args.uid)) {
-          throw new Error('uid 必须是正整数（IMAP）或 email_list 返回的字符串邮件标识（AgentMail）')
+          throw new Error('uid 必须是正整数（IMAP）或 email_list 返回的字符串邮件标识（AgentMail / Outlook 网页）')
         }
         const action = (typeof args.action === 'string' ? args.action.trim().toLowerCase() : '') as EmailMarkAction
         if (!MARK_ACTIONS.includes(action)) {
@@ -266,7 +267,7 @@ export function buildEmailTools(runtime: Pick<EmailRuntime, 'getPool' | 'getEffe
       async execute(rawArgs: unknown, exec: unknown) {
         const args = rawArgs as EmailReplyArgs
         if (!validUid(args.uid)) {
-          throw new Error('uid 必须是正整数（IMAP）或 email_list 返回的字符串邮件标识（AgentMail）')
+          throw new Error('uid 必须是正整数（IMAP）或 email_list 返回的字符串邮件标识（AgentMail / Outlook 网页）')
         }
         if (!(typeof args.text === 'string' && args.text.trim()) && !(typeof args.html === 'string' && args.html.trim())) throw new Error('请填写 text 或 html 正文')
         const mode = ((typeof args.mode === 'string' && args.mode.trim() !== '' ? args.mode.trim().toLowerCase() : 'reply')) as EmailReplyMode
@@ -339,6 +340,19 @@ export function buildEmailTools(runtime: Pick<EmailRuntime, 'getPool' | 'getEffe
               })
               continue
             }
+            if (account.transport === 'owa') {
+              // The Outlook web session lives in its own store; report whether
+              // one is captured, never what it contains.
+              const session = owaConnection(accountName)
+              checks.push({
+                name: '账号 ' + accountName,
+                ok: true,
+                detail: 'Outlook 网页 / ' + account.user + ' / ' + (session.connected
+                  ? '会话已连接于 ' + (session.capturedAt ?? '未知时间')
+                  : '尚未连接：' + OWA_CONNECT_HINT),
+              })
+              continue
+            }
             checks.push({ name: '账号 ' + accountName, ok: true, detail: base })
           }
           return { ok: true, plugin: 'dsh-email', accountCount: entries.length, checks }
@@ -360,7 +374,7 @@ export function buildEmailTools(runtime: Pick<EmailRuntime, 'getPool' | 'getEffe
       async execute(rawArgs: unknown, exec: any) {
         const args = rawArgs as EmailAttachmentArgs
         if (!validUid(args.uid)) {
-          throw new Error('uid 必须是正整数（IMAP）或 email_list 返回的字符串邮件标识（AgentMail）')
+          throw new Error('uid 必须是正整数（IMAP）或 email_list 返回的字符串邮件标识（AgentMail / Outlook 网页）')
         }
         const index = clampInt(args.index, 0, 0, 999)
         const workspaceHint = typeof exec?.agent?.session?.header?.cwd === 'string' ? exec.agent.session.header.cwd : undefined

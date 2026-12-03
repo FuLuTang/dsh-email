@@ -7,6 +7,7 @@ import type { EmailRuntime } from './runtime.js'
 import type { EmailDraftBackend } from './draft-web.js'
 import { parseEmailDay } from './tool-contract.js'
 import { clampInt } from './config.js'
+import { owaConnection } from './owa-mail.js'
 import { folderPath, type FolderMutationSnapshot } from './imap-folders.js'
 import type { ContactsStore } from './contacts.js'
 import type { AddressEntry, EmailAttachmentMeta, EmailMarkAction, EmailMovePreview, EmailRichBody, EmailReadResult } from './types.js'
@@ -137,6 +138,8 @@ export class EmailMailboxBackend {
           api: c.transport === 'agentmail',
           incoming: c.transport ?? 'imap',
           trashSupported: !c.transport,
+          // Outlook web accounts work only while a captured browser session exists.
+          ...(c.transport === 'owa' ? { owa: true, owaConnected: owaConnection(name).connected } : {}),
         })),
         defaultAccount: settings.defaultAccount,
       }
@@ -149,6 +152,7 @@ export class EmailMailboxBackend {
       throw new Error('无效文件夹')
     if (body.action === 'folders') return pool.folders(account, false, signal, { refresh: body.refresh === true })
     if (body.action === 'folderCreate' || body.action === 'folderRename' || body.action === 'folderDelete' || body.action === 'folderPurge' || body.action === 'folderPreview') {
+      if (cfg.transport === 'owa') throw new Error('Outlook 网页通道暂不支持文件夹管理（新建/重命名/删除/清空）；单封邮件可用移动 / Folder management is not available for Outlook web accounts')
       if (cfg.transport) throw new Error('文件夹管理仅支持 IMAP 账号 / Folder management requires IMAP')
       const path = folderPath(body.path)
       if (body.action === 'folderPreview') {

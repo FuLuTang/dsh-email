@@ -326,7 +326,7 @@ export function renderAttachment(value: EmailAttachmentResult): TextBlock[] {
 export function renderMark(value: EmailMarkResult): TextBlock[] {
   let text = '账号 ' + value.account + '：文件夹 "' + value.folder + '" 中 uid=' + value.uid + ' 已' + (MARK_LABELS[value.action] ?? value.action)
   if (value.action === 'move') {
-    text += '到 "' + (value.movedTo ?? '') + '"' + (typeof value.movedUid === 'number' ? '（新 uid=' + value.movedUid + '）' : '')
+    text += '到 "' + (value.movedTo ?? '') + '"' + (typeof value.movedUid === 'number' ? '（新 uid=' + value.movedUid + '）' : typeof value.movedItemId === 'string' ? '（新 uid=' + value.movedItemId + '）' : '')
   } else {
     text += '（当前：' + (value.seen ? '已读' : '未读') + (value.flagged ? '、已标星' : '') + '）'
   }

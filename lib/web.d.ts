@@ -1,6 +1,7 @@
 import { type EmailSettingsValue } from './settings.js';
 import { type OAuthFlow, type EmailConfig, type ProviderPreset, type ServerPreset } from './config.js';
 import { type OAuth2State } from './oauth2.js';
+import { OwaClient } from './owa-client.js';
 import { type AutodiscoverDependencies, type AutodiscoverResult } from './autodiscover.js';
 import type { EmailWatchResult } from './types.js';
 /** Same-origin route the browser settings section talks to. */
@@ -68,6 +69,14 @@ export interface AccountCardData {
     oauthDefaultClientId?: string;
     /** Display name for the From header, when the account sets one. */
     senderName?: string;
+    /** Outlook web accounts (provider 'owa'): whether a captured browser session is stored. */
+    owaConnected?: boolean;
+    /** ISO time the stored Outlook web session was captured. */
+    owaCapturedAt?: string;
+    /** Next step for an Outlook web account that has no session yet. */
+    owaHint?: string;
+    /** The stored session is old or a call already saw it rejected; reconnecting is advisable. */
+    owaPossiblyExpired?: boolean;
     /** Login user when it differs from the visible address (`user`). */
     authUser?: string;
     /** Whether a login password separate from `password` is stored. */
@@ -312,9 +321,21 @@ export declare class EmailSettingsBackend {
         apiHost: "https://api.agentmail.to" | "https://api.agentmail.eu" | undefined;
         message: string;
         protocol?: undefined;
+        ms?: undefined;
+        folders?: undefined;
         imapHost?: undefined;
         imapPort?: undefined;
-        ms?: undefined;
+        messages?: undefined;
+    } | {
+        ok: boolean;
+        account: string;
+        protocol: string;
+        ms: number;
+        folders: number;
+        message: string;
+        apiHost?: undefined;
+        imapHost?: undefined;
+        imapPort?: undefined;
         messages?: undefined;
     } | {
         ok: boolean;
@@ -326,6 +347,7 @@ export declare class EmailSettingsBackend {
         messages: number;
         message: string;
         apiHost?: undefined;
+        folders?: undefined;
     } | {
         account: string;
         imapHost: string;
@@ -335,6 +357,7 @@ export declare class EmailSettingsBackend {
         apiHost?: undefined;
         message?: undefined;
         protocol?: undefined;
+        folders?: undefined;
         messages?: undefined;
     }>;
     /**
@@ -377,6 +400,20 @@ export declare class EmailSettingsBackend {
      * the login is still waiting and the page keeps it.
      */
     oauthSubmit(name: unknown, callback: unknown): Promise<Record<string, unknown>>;
+    /** Outlook web client used by the settings page; replaceable in tests. */
+    owaClient?: Pick<OwaClient, 'findFolders'>;
+    /** List folders once with a session; a dead session reads as an actionable message. */
+    private owaProbe;
+    /** The stored account an Outlook web action targets; it must already be saved as provider owa. */
+    private owaAccount;
+    /**
+     * Store the browser session pasted as「复制为 cURL」. The answer is flat, like
+     * the OAuth actions, and never repeats any part of the pasted text: it
+     * carries cookies and canary tokens.
+     */
+    owaConnect(name: unknown, curl: unknown): Promise<Record<string, unknown>>;
+    /** Forget the stored Outlook web session of one account. */
+    owaDisconnect(name: unknown): Promise<Record<string, unknown>>;
     responseJson(res: any, status: number, body: unknown): void;
     /** Only registered authenticated connection routes may use this transport. */
     fetch(request: Request, asset?: boolean): Promise<Response>;

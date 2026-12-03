@@ -1,5 +1,10 @@
 # 更新记录
 
+## 1.1.1-fork.4
+
+- 新增「Outlook 网页（实验）」账号类型，作为学校/单位不允许第三方应用授权时的正式通道：在浏览器登录 Outlook 网页，从开发者工具把一条 `service.svc?action=…` 请求「复制为 cURL」粘贴到账号卡片的连接面板并点「连接」，插件随后直接发出与 Outlook 网页相同的 HTTP 请求，浏览器无需常开。无需 IMAP/SMTP 主机、密码或 OAuth 客户端 ID；卡片附三步复制指引，已连接时显示会话获取时间与「断开」按钮，「测试连接」变为「检查会话」。支持列信、读正文、搜索、标记、移动、附件与发信；不支持 IMAP 专属的文件夹管理。会话只保存在本机，过期后重新复制一次 cURL；它等同于账号登录凭据，不要外传。
+- Add the **Outlook on the web (experimental)** account type, the supported channel when a school or organisation does not allow third-party apps: sign in to Outlook on the web, copy one `service.svc?action=…` request from DevTools with **Copy as cURL**, paste it into the account card's connection panel and click **Connect**; the plugin then sends the same HTTP requests the Outlook web app sends, and the browser does not need to stay open. No IMAP/SMTP host, password or OAuth client ID is needed; the card carries a short copy guide, shows when the session was captured with a **Disconnect** button once connected, and turns **Test connection** into **Check session**. Listing, reading, search, marking, moving, attachments and sending are supported; IMAP-only folder management is not. The session is stored only on this machine and must be copied again when it expires; it is as sensitive as your account credentials, so never share it.
+
 ## 1.1.1-fork.3
 
 - 登录方式合并成一个入口：Outlook 账号的高级设置里，「设备码登录 / 浏览器登录（自有的 Entra 桌面应用）/ Thunderbird 兼容模式」现在在同一个「Outlook 登录方式」下拉里选择；Gmail 账号同名下拉列出「自己的 Google 桌面应用 / Thunderbird 兼容模式」。原先独立的兼容模式复选框已移除，警示与说明只在选中兼容模式后出现。

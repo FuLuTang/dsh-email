@@ -298,13 +298,21 @@ export declare const MAX_ATTACHMENT_BYTES: number;
 export declare const MAX_DRAFT_ATTACHMENT_BYTES: number;
 export declare function normalizeAttachmentLimit(value: unknown): number;
 export declare function draftAttachmentLimit(configuredBytes: number, transport?: ResolvedEmailConfig['transport']): number;
+/**
+ * The provider id of the Outlook-web channel: the account talks to the same
+ * service.svc endpoint the Outlook web page uses, with a session the user
+ * captured from their own browser. No IMAP/SMTP host, password or OAuth2.
+ */
+export declare const OWA_PROVIDER = "owa";
+/** Outlook web rejects JSON request bodies much above this; keep attachments inside it. */
+export declare const OWA_ATTACHMENT_BYTES: number;
 /** Fully resolved, validated configuration for one account. */
 export interface ResolvedEmailConfig {
     saveSent: boolean;
     sentFolder?: string;
     replyLocale?: string;
     replyTimeZone?: string;
-    transport?: 'agentmail' | 'pop3';
+    transport?: 'agentmail' | 'pop3' | 'owa';
     pop3?: ImapConfig & {
         host: string;
         port: number;

@@ -100,7 +100,7 @@ export interface EmailReadResult extends ReadMessageBody {
     uid: number | string;
     folder: string;
     uidValidity?: number;
-    /** Server-side \Seen (IMAP) / label (AgentMail) state seen while reading; undefined when unknown (POP3). */
+    /** Server-side \Seen (IMAP) / label (AgentMail) / IsRead (Outlook web) state seen while reading; undefined when unknown (POP3). */
     seen?: boolean;
     /** True when this read set the message to seen, i.e. the open changed server state. */
     markedRead?: boolean;
@@ -269,6 +269,8 @@ export interface EmailMarkResult {
     movedTo?: string;
     /** Set after a successful move: uid in the destination when the server reports it. */
     movedUid?: number;
+    /** Set after a successful Outlook-web move when the server reports the new opaque item id. */
+    movedItemId?: string;
 }
 export type EmailReplyMode = 'reply' | 'reply-all' | 'forward';
 export interface EmailReplyArgs extends AccountArg {

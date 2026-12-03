@@ -18,6 +18,7 @@ import {
   serializeAccountsYaml,
   splitMailHost,
   accountOAuthFlow,
+  OWA_PROVIDER,
   THUNDERBIRD_GOOGLE_CLIENT_ID,
   type OAuthFlow,
   type EmailConfig,
@@ -40,6 +41,9 @@ import {
 import { EmailPool, messageOf, redactCredentials } from './mail-client.js'
 import { AgentMailClient } from './agentmail.js'
 import { Pop3Client } from './pop3.js'
+import { deleteOwaSession, parseOwaCurl, readOwaSession as readSession, writeOwaSession, type OwaSessionMaterial } from './owa-session.js'
+import { OwaClient, OwaSessionExpiredError } from './owa-client.js'
+import { OWA_CONNECT_HINT, owaConnection } from './owa-mail.js'
 import {
   autodiscoverEmailServer,
   extractDiscoveryDomain,
@@ -60,6 +64,20 @@ function safeSettingsMessage(error: unknown, fallback: string): string {
   const message = messageOf(error, fallback)
   if (/accountsYaml.*(?:YAML|解析)|(?:YAML|yaml).*(?:parse|syntax|错误)/i.test(message)) return 'accountsYaml 不是合法的 YAML，请检查账号配置。 / Invalid account YAML.'
   return redactCredentials(message)
+}
+
+/** Remove every sizeable fragment of pasted text from a message: a cURL carries cookies and tokens. */
+function scrubPasted(message: string, pasted: string): string {
+  let out = redactCredentials(message)
+  for (const piece of pasted.split(/[\s'"`;,&=?^]+/)) {
+    if (piece.length >= 8) out = out.split(piece).join('[已隐去]')
+  }
+  return out
+}
+
+/** Same, for a stored session's header values. */
+function scrubOwaMessage(message: string, session: OwaSessionMaterial): string {
+  return scrubPasted(message, Object.values(session.headers ?? {}).join(' '))
 }
 
 /** The connection carrier supplies authentication; a header alone never does. */
@@ -170,6 +188,14 @@ export interface AccountCardData {
   oauthDefaultClientId?: string
   /** Display name for the From header, when the account sets one. */
   senderName?: string
+  /** Outlook web accounts (provider 'owa'): whether a captured browser session is stored. */
+  owaConnected?: boolean
+  /** ISO time the stored Outlook web session was captured. */
+  owaCapturedAt?: string
+  /** Next step for an Outlook web account that has no session yet. */
+  owaHint?: string
+  /** The stored session is old or a call already saw it rejected; reconnecting is advisable. */
+  owaPossiblyExpired?: boolean
   /** Login user when it differs from the visible address (`user`). */
   authUser?: string
   /** Whether a login password separate from `password` is stored. */
@@ -349,7 +375,7 @@ function buildAccountCards(
     // OAuth2 login for a mailbox that authenticates with a password.
     const pinned = typeof account.authKind === 'string' ? account.authKind.trim().toLowerCase() : ''
     const method = pinned || defaults.authKind
-    const authKind: 'oauth2' | 'password' = method === 'oauth2' || method === 'password'
+    const authKind: 'oauth2' | 'password' = providerName === OWA_PROVIDER ? 'password' : method === 'oauth2' || method === 'password'
       ? method
       : isOAuth2Account(providerName, imap.host) ? 'oauth2' : 'password'
     const user = typeof account.user === 'string' ? account.user : ''
@@ -386,7 +412,8 @@ function buildAccountCards(
     // effective value without rewriting that document merely to display cards.
     const saveSent = account.saveSent ?? defaults.saveSent
     const sentFolder = account.sentFolder ?? defaults.sentFolder
-    const oauth = authKind === 'oauth2' ? tokens(name, user,effectiveClient,oauthProvider,secret,oauthFlow) : { state: 'none' as OAuth2State }
+    const owa = providerName === OWA_PROVIDER ? owaConnection(name) : undefined
+    const oauth = authKind === 'oauth2' && owa === undefined ? tokens(name, user,effectiveClient,oauthProvider,secret,oauthFlow) : { state: 'none' as OAuth2State }
     list.push({
       proxyMode: account.proxy === 'direct' ? 'direct' : typeof account.proxy === 'string' && account.proxy.trim() !== '' ? 'custom' : 'inherit',
       hasProxy: typeof account.proxy === 'string' && account.proxy.trim() !== '' && account.proxy !== 'direct',
@@ -406,6 +433,12 @@ function buildAccountCards(
       ...(clientId !== '' ? { clientId } : {}),
       ...(oauthDefaultClientId !== '' ? { oauthDefaultClientId } : {}),
       ...(senderName !== '' ? { senderName } : {}),
+      ...(owa !== undefined ? {
+        owaConnected: owa.connected,
+        ...(owa.connected && owa.capturedAt ? { owaCapturedAt: owa.capturedAt } : {}),
+        ...(owa.possiblyExpired ? { owaPossiblyExpired: true } : {}),
+        ...(!owa.connected ? { owaHint: OWA_CONNECT_HINT } : {}),
+      } : {}),
       ...(authUser !== '' ? { authUser } : {}),
       ...(typeof account.authPassword === 'string' && account.authPassword !== '' ? { hasAuthPassword: true } : {}),
       oauthState: oauth.state,
@@ -665,7 +698,7 @@ function writeEndpoint(doc: Document, account: YAMLMap, key: 'imap' | 'smtp' | '
  */
 function persistedProvider(provider: unknown, customNames: ReadonlySet<string>): string | undefined {
   if (typeof provider !== 'string' || provider === '') return undefined
-  if (provider === 'agentmail' || provider === 'agentmail-eu') return provider
+  if (provider === 'agentmail' || provider === 'agentmail-eu' || provider === OWA_PROVIDER) return provider
   if (Object.prototype.hasOwnProperty.call(PROVIDER_PRESETS, provider)) return provider
   return customNames.has(provider) ? provider : undefined
 }
@@ -934,9 +967,12 @@ function serializeAccountsDraft(
       writeField(account,'oauthProvider',card.oauthProvider)
     }
     const apiProvider = (value: unknown) => value === 'agentmail' || value === 'agentmail-eu'
+    // Credentials never cross between kinds: an API key, a mail password and an
+    // Outlook web account (which stores none) are not interchangeable.
+    const credentialKind = (value: unknown) => apiProvider(value) ? 'api' : value === OWA_PROVIDER ? 'owa' : 'mail'
     const switchingToManual = typeof previousProvider === 'string' && nextProvider === undefined
       && !card.provider && (card.imap !== undefined || card.pop3 !== undefined)
-    if (switchingToManual || apiProvider(previousProvider) !== apiProvider(nextProvider)) {
+    if (switchingToManual || credentialKind(previousProvider) !== credentialKind(nextProvider)) {
       account.delete('password'); account.delete('apiKey'); account.delete('authPassword'); account.delete('authKind')
     }
     if (switchingToManual) account.delete('clientId')
@@ -1336,7 +1372,10 @@ export class EmailSettingsBackend {
     const after = this.configurationManagedAccounts().length > 0 ? undefined : accountNamesOf(value)
     if (before !== undefined && after !== undefined) {
       for (const name of before) {
-        if (!after.has(name)) clearTokenFor(name)
+        if (!after.has(name)) {
+          clearTokenFor(name)
+          deleteOwaSession(name)
+        }
       }
     }
     // A login started under one sign-in method, application or issuer must not
@@ -1413,6 +1452,14 @@ export class EmailSettingsBackend {
     if (cfg.transport === 'agentmail') {
       await new AgentMailClient(settings,this.apiFetch).test(name)
       return { ok: true, account: name, apiHost: cfg.apiBase, message: 'AgentMail API 连接成功 / AgentMail API connection successful' }
+    }
+    if (cfg.transport === 'owa') {
+      // No IMAP/SMTP to dial: the test is whether the captured session can still list folders.
+      const session = readSession(name)
+      if (session === undefined) throw new Error('账号 "' + name + '" 的 Outlook 网页通道尚未连接：' + OWA_CONNECT_HINT)
+      const started = Date.now()
+      const folders = await this.owaProbe(session, name)
+      return { ok: true, account: name, protocol: 'Outlook 网页', ms: Date.now() - started, folders, message: 'Outlook 网页会话可用，已读取 ' + folders + ' 个文件夹 / Outlook web session works' }
     }
     if (cfg.transport === 'pop3') {
       const client = new Pop3Client(settings), started = Date.now()
@@ -1575,6 +1622,91 @@ export class EmailSettingsBackend {
     }
   }
 
+  /** Outlook web client used by the settings page; replaceable in tests. */
+  owaClient?: Pick<OwaClient, 'findFolders'>
+
+  /** List folders once with a session; a dead session reads as an actionable message. */
+  private async owaProbe(session: OwaSessionMaterial, name: string): Promise<number> {
+    const client = this.owaClient ?? new OwaClient(this.apiFetch ? { fetch: this.apiFetch } : {})
+    try {
+      return (await client.findFolders(session)).length
+    } catch (error) {
+      if (error instanceof OwaSessionExpiredError || (error as any)?.code === 'session-expired') {
+        const expired = new Error('账号 "' + name + '" 的 Outlook 网页会话已失效（登录过期或已注销）：请重新' + OWA_CONNECT_HINT)
+        ;(expired as any).code = 'session-expired'
+        throw expired
+      }
+      throw new Error('账号 "' + name + '" 的 Outlook 网页请求失败：' + scrubOwaMessage(messageOf(error, 'unknown error'), session))
+    }
+  }
+
+  /** The stored account an Outlook web action targets; it must already be saved as provider owa. */
+  private owaAccount(name: unknown): { name: string; cfg: ResolvedEmailConfig } {
+    const wanted = typeof name === 'string' ? name.trim() : ''
+    if (wanted === '') throw new Error('需要 account 参数（账号名）')
+    let settings
+    try {
+      settings = resolveEmailSettings(this.effectiveStored(), wanted)
+    } catch (error) {
+      throw new Error(messageOf(error, '邮箱账号未配置'))
+    }
+    const cfg = settings.accounts.get(wanted)
+    if (cfg === undefined) throw new Error('未知账号 "' + wanted + '"，请先保存账号卡片')
+    if (cfg.transport !== 'owa') throw new Error('账号 "' + wanted + '" 不是 Outlook 网页通道，请先把服务商切换为 Outlook 网页并保存')
+    return { name: wanted, cfg }
+  }
+
+  /**
+   * Store the browser session pasted as「复制为 cURL」. The answer is flat, like
+   * the OAuth actions, and never repeats any part of the pasted text: it
+   * carries cookies and canary tokens.
+   */
+  async owaConnect(name: unknown, curl: unknown): Promise<Record<string, unknown>> {
+    const text = typeof curl === 'string' ? curl : ''
+    try {
+      const { name: account, cfg } = this.owaAccount(name)
+      if (text.trim() === '') throw new Error('请粘贴从浏览器复制的 cURL 命令（service.svc?action=… 请求）')
+      let material: OwaSessionMaterial
+      try {
+        material = parseOwaCurl(text)
+      } catch (error) {
+        throw new Error('无法识别粘贴的 cURL：' + scrubPasted(messageOf(error, '格式无效'), text) + '。请在开发者工具「网络」面板右键一条 service.svc?action=… 请求，选择「复制为 cURL（bash）」后完整粘贴')
+      }
+      // Prove the session works before keeping it. Only a session the server
+      // rejected is refused; a network hiccup still stores it with a warning.
+      const warnings: string[] = []
+      try {
+        await this.owaProbe(material, account)
+      } catch (error) {
+        if ((error as any)?.code === 'session-expired') throw error
+        warnings.push(scrubPasted(messageOf(error, '暂时无法验证会话'), text))
+      }
+      // An alias address legitimately differs from the session's mailbox, so a
+      // mismatch is reported rather than refused.
+      const anchor = (material.anchorMailbox ?? '').trim().toLowerCase()
+      if (anchor.includes('@') && !anchor.includes(':') && anchor !== cfg.user.trim().toLowerCase())
+        warnings.push('会话所属邮箱（' + anchor + '）与账号地址 ' + cfg.user + ' 不同；若不是别名，请确认粘贴的是这个邮箱的请求')
+      const warning = warnings.length ? warnings.join('；') : undefined
+      writeOwaSession(account, material)
+      const status = owaConnection(account)
+      return { ok: true, connected: status.connected, ...(status.capturedAt ? { capturedAt: status.capturedAt } : { capturedAt: material.capturedAt }), ...(warning ? { warning } : {}) }
+    } catch (error) {
+      return { ok: false, message: scrubPasted(safeSettingsMessage(error, '连接失败：请稍后重试'), text) }
+    }
+  }
+
+  /** Forget the stored Outlook web session of one account. */
+  async owaDisconnect(name: unknown): Promise<Record<string, unknown>> {
+    try {
+      const wanted = typeof name === 'string' ? name.trim() : ''
+      if (wanted === '') throw new Error('需要 account 参数（账号名）')
+      deleteOwaSession(wanted)
+      return { ok: true, connected: false }
+    } catch (error) {
+      return { ok: false, message: safeSettingsMessage(error, '断开失败：请稍后重试') }
+    }
+  }
+
   responseJson(res: any, status: number, body: unknown) {
     const bytes = Buffer.from(JSON.stringify(body))
     res.setHeader('Content-Type', 'application/json; charset=utf-8')
@@ -1680,6 +1812,11 @@ export class EmailSettingsBackend {
             ? await this.oauthSubmit(body.account, body.callback)
             : await this.oauthPoll(body.account)
         this.responseJson(res, 200, answer)
+      } else if (body?.action === 'owaConnect' || body?.action === 'owaDisconnect') {
+        // Flat answers, like the OAuth actions: { ok, connected, capturedAt } or { ok:false, message }.
+        this.responseJson(res, 200, body.action === 'owaConnect'
+          ? await this.owaConnect(body.account, body.curl)
+          : await this.owaDisconnect(body.account))
       } else if (body?.action === 'save') {
         if (!Number.isSafeInteger(body.expectedRevision)) throw new Error('expectedRevision must be a non-negative integer')
         this.responseJson(res, 200, { ok: true, value: await this.save(body.value, body.expectedRevision) })

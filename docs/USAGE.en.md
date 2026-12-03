@@ -317,6 +317,37 @@ That selector shares the account's `oauthFlow` with Thunderbird compatibility mo
 - **Accounts from the old fork**: an account that already has `oauthFlow: thunderbird` works in this mode, but tokens issued by the old fork's bundled application are bound to that app and still need one fresh sign-in.
 - The mode changes only the sign-in method, not the IMAP / SMTP endpoints or where tokens are stored; tokens still go to the same `oauth2-tokens.json`.
 
+## Outlook on the web channel (experimental)
+
+**What it is for**: the **supported channel** when your school or organisation does not allow third-party apps (OAuth consent is blocked, Thunderbird is not allowed either, IMAP/SMTP are turned off). The plugin does not use IMAP/SMTP and needs no app registration; it sends the same HTTP requests the Outlook web app (`outlook.office.com`) sends itself, reusing the session you are already signed in to in your browser. The browser is only needed at the moment you copy the cURL command; it does not have to stay open afterwards.
+
+**Prerequisites**:
+
+- You can sign in to Outlook on the web in Chrome or Edge and see your inbox;
+- The machine running DSH can reach `outlook.office.com` (or `outlook.office365.com` / `outlook.cloud.microsoft`) directly;
+- In **Settings → Email**, add an account, choose **Outlook on the web (experimental)** as the provider and enter the email address. No IMAP/SMTP host, port, password or OAuth client ID is needed.
+
+**Connect** (the connection panel in the account card shows the same steps):
+
+1. Open Outlook on the web in Chrome or Edge, sign in as usual and open the inbox.
+2. Press F12 to open DevTools, switch to the **Network** panel, type `service.svc` into the filter box, then open any message in the page.
+3. Right-click any `service.svc?action=…` request → **Copy** → **Copy as cURL** (on Windows choose the **bash** variant, not cmd / PowerShell / fetch).
+4. Back in the settings page, paste it into the account card's box and click **Connect**. On success the card shows "Connected · session captured <time>".
+
+For these accounts the card's **Test connection** button becomes **Check session**: it sends one request with the saved session to confirm it still works. Click **Disconnect** when you no longer want to use it; the plugin deletes the session saved on this machine.
+
+**Session lifetime and expiry**: how long a session lasts is decided by your school's / Microsoft's sign-in policy, typically hours to a few days; the plugin cannot extend it. Once it expires, reading, sending or **Check session** report the session as invalid; click **Disconnect**, then **copy the cURL command once more** following the steps above. No other setting needs to change. Signing out of Outlook in the browser, changing your password or being signed out by an administrator also invalidates the saved session immediately.
+
+**Capabilities and limitations** (the code is authoritative):
+
+- Supported: listing messages, reading bodies, search, marking read / unread / starred, moving to another folder, listing folders, downloading attachments, sending and replying (with attachments), new-mail notifications.
+- Not supported: creating / renaming / deleting / emptying folders, bulk move to trash and other IMAP-only folder management; there are no IMAP numeric UIDs, so messages are identified by the itemId returned in the list.
+- Attachments: up to 20 MiB (and never above the global attachment limit).
+- Sender display name, incoming protocol, proxy and other IMAP/SMTP advanced settings do not apply and are not shown on the card.
+- This channel is experimental: Outlook on the web's internal API is undocumented, and a Microsoft redesign may require a plugin update before it works again.
+
+**Security**: the pasted cURL command carries your sign-in cookies and is **as sensitive as your account credentials** — whoever has it can read and send mail as you. The plugin keeps only the few headers it needs and stores the session only on this machine (under `$DSH_HOME/data/dsh-email/owa/`, directory 0700, file 0600); it is not written to `settings.yaml`. **Never send the cURL command or that directory to anyone**, and do not paste it into a chat, ticket or issue. If you suspect a leak, sign out of Outlook in the browser (or change your password) to invalidate it, then click **Disconnect**.
+
 ## Known limitations
 
 - **OAuth2 supports Outlook / Exchange Online and Gmail**: Outlook can use the bundled community application (device code) or your own registered browser app; Gmail defaults to your own Google Desktop app. Both can enable Thunderbird compatibility mode when the normal sign-in is blocked (borrowing Mozilla's registrations, no application ID of your own needed), but the organisation still has to allow Thunderbird. App passwords remain available where your account policy allows them.

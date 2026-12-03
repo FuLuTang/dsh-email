@@ -37,7 +37,7 @@ Opens in the tactile **Letter Desk (`Desk`)** airmail stack with 1-click switch 
 
 | Pillar | Capabilities |
 | :--- | :--- |
-| **Multi-Protocol Accounts** | IMAP / POP3 / SMTP, Google & Outlook OAuth, AgentMail, Tencent enterprise presets, **one-click server auto-detection** (offline DB / MX / SRV / Autoconfig / ISPDB), plus manual **Custom server** endpoints |
+| **Multi-Protocol Accounts** | IMAP / POP3 / SMTP, Google & Outlook OAuth, AgentMail, Outlook on the web channel (experimental), Tencent enterprise presets, **one-click server auto-detection** (offline DB / MX / SRV / Autoconfig / ISPDB), plus manual **Custom server** endpoints |
 | **Letter Desk (`Desk`) Triage** | Stacked airmail cards (drag left to skip, right to unfold, `Space`/`F` 3D-flip to raw headers) with 1-click switch to classic **3-Pane** folder trees & unread badges, plus a Gmail-style one-line **List** view that reads in place without a third pane |
 | **Safe Reading & Delivery** | Blocks external tracking images by default; preview HTML/plain drafts, recipients & attachments before immediate or scheduled send, with undoable IMAP Trash |
 | **Local Contacts Autocomplete** | Learns correspondents locally in SQLite and autocompletes To/Cc by name, email, full pinyin, pinyin initials, or employee ID |
@@ -92,7 +92,7 @@ For the web profile, replace `desktop` with `web` and restart DSH. Requires DSH 
 
 ## Start using it
 
-1. **Connect mailbox**: Open **Email → Accounts**, pick a provider, OAuth, AgentMail, or custom server, run **Test connection**, and save. Outlook also supports browser sign-in with your registered desktop app.
+1. **Connect mailbox**: Open **Email → Accounts**, pick a provider, OAuth, AgentMail, Outlook on the web (experimental), or custom server, run **Test connection**, and save. Outlook also supports browser sign-in with your registered desktop app.
 2. **Triage on Letter Desk**: Filter by account, folder, unread, or attachments; drag left to skip, right to unfold, or press `Space`/`F` to inspect raw headers (toggle to **3-Pane** anytime).
 3. **Draft with Courier & Chat**: Summon **Courier** to check mail or ask Chat to summarize unread tasks and save reply drafts without sending prematurely.
 4. **Review & deliver**: Compose with local Contacts autocomplete, verify HTML/plain preview, recipients, and attachments, then confirm **immediate** or **scheduled** send.
@@ -100,6 +100,10 @@ For the web profile, replace `desktop` with `web` and restart DSH. Requires DSH 
 ### Thunderbird compatibility mode (only when the normal sign-in is blocked)
 
 Some schools and companies only allow approved OAuth clients, and the normal sign-in says it needs administrator approval or that the app is not authorized. In that case, check **Thunderbird compatibility mode** under **Email → Accounts → Edit → Advanced** (off by default): Outlook signs in with Mozilla's public Thunderbird client and Gmail with Mozilla's Google desktop registration, so the consent page names Thunderbird and **you do not need your own app ID**. Use it only when the normal sign-in is blocked; it may violate the provider's terms and can stop working at any time, and your organisation still has to allow Thunderbird. Sign in again after switching; if the browser runs elsewhere, paste the callback address. See the [usage guide](docs/USAGE.en.md).
+
+### Outlook on the web channel (experimental, when third-party apps are not allowed)
+
+When your school or organisation blocks even Thunderbird and turns IMAP/SMTP off, choose **Outlook on the web (experimental)** as the account provider: sign in to Outlook on the web in your browser, copy one `service.svc?action=…` request from the DevTools **Network** panel with **Copy as cURL**, paste it into the account card and click **Connect**. The plugin then sends the same requests the Outlook web app sends, and the browser does not need to stay open; no IMAP/SMTP host, password or app ID is needed. The session is stored only on this machine; copy the cURL command again when it expires. It is as sensitive as your account credentials, so never share it. IMAP-only operations such as creating, renaming or deleting folders are not supported. See the [usage guide](docs/USAGE.en.md#outlook-on-the-web-channel-experimental).
 
 ### Ready-to-copy prompts
 
