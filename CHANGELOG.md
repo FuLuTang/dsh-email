@@ -1,5 +1,10 @@
 # 更新记录
 
+## Unreleased
+
+- `email_read` 新增可选参数 `markRead`：传 `false` 时只读取、不标记已读，邮件的未读状态保持原样（适合后台或无人值守的 agent）；不传时仍按 `markReadOnOpen` 设置，默认行为不变。IMAP、Outlook 网页、AgentMail 一致；POP3 本来就没有已读状态。
+- `email_read` gains an optional `markRead` parameter: `false` reads the message without marking it read, leaving its unread state as it was (for background or unattended agents); omitted, `markReadOnOpen` decides as before, so the default is unchanged. IMAP, Outlook on the web and AgentMail behave alike; POP3 has no read state.
+
 ## 1.1.1-fork.4
 
 - 新增「Outlook 网页（实验）」账号类型，作为学校/单位不允许第三方应用授权时的正式通道：在浏览器登录 Outlook 网页，从开发者工具把一条 `service.svc?action=…` 请求「复制为 cURL」粘贴到账号卡片的连接面板并点「连接」，插件随后直接发出与 Outlook 网页相同的 HTTP 请求，浏览器无需常开。无需 IMAP/SMTP 主机、密码或 OAuth 客户端 ID；卡片附三步复制指引，已连接时显示会话获取时间与「断开」按钮，「测试连接」变为「检查会话」。支持列信、读正文、搜索、标记、移动、附件与发信；不支持 IMAP 专属的文件夹管理。会话只保存在本机，过期后重新复制一次 cURL；它等同于账号登录凭据，不要外传。

@@ -302,3 +302,14 @@ test('IMAP-only operations explain what Outlook web does not support', async t =
   assert.throws(() => svc.unseenUids('school', 'INBOX'), /独立的新邮件游标/)
   assert.throws(() => svc.fetchByUids('school', 'INBOX', [1]), /itemId/)
 })
+
+test('email_read with markRead false leaves an OWA message unread even with markReadOnOpen on', async t => {
+  const { buildEmailTools } = await import('../lib/tools.js')
+  const { client, calls } = fakeClient()
+  const svc = service(t, { client })
+  const tools = buildEmailTools({ getPool: () => svc, getEffectiveSettings: () => ({}) })
+  const message = await tools.find(tool => tool.name === 'email_read').execute({ account: 'school', uid: 'AAMk-item-1', markRead: false })
+  assert.equal(message.seen, false)
+  assert.equal(message.markedRead, undefined)
+  assert.equal(calls.some(c => c.name === 'updateItem'), false)
+})
