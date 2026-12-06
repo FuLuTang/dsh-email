@@ -10,7 +10,7 @@ import { constants } from 'node:fs'
 import { mkdir, open, stat, unlink, writeFile } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
 import type { Readable } from 'node:stream'
-import { draftAttachmentLimit, type AuthKind, type ResolvedEmailConfig, type ResolvedEmailSettings } from './config.js'
+import { draftAttachmentLimit, smtpHostTakesOAuth, type AuthKind, type ResolvedEmailConfig, type ResolvedEmailSettings } from './config.js'
 import { getFreshAccessToken, OAuth2Error } from './oauth2.js'
 import { redactCredentials } from './credential-redaction.js'
 export { redactCredentials } from './credential-redaction.js'
@@ -84,10 +84,20 @@ export function imapAuthOf(cfg: Pick<ResolvedEmailConfig, 'authUser' | 'authPass
  * Nodemailer consumes an OAuth2 token through accessToken, not pass.
  * Refresh remains owned by this plugin; no refresh credentials leave here.
  */
-export function smtpAuthOf(cfg: Pick<ResolvedEmailConfig, 'authUser' | 'authPassword' | 'authKind'>, accessToken?: string): SmtpAuth {
+export function smtpAuthOf(cfg: Pick<ResolvedEmailConfig, 'authUser' | 'authPassword' | 'authKind' | 'smtpLogin'>, accessToken?: string): SmtpAuth {
+  if (cfg.smtpLogin) return { user: cfg.smtpLogin.user, pass: cfg.smtpLogin.pass }
   return cfg.authKind === 'oauth2'
     ? { type: 'OAuth2', user: cfg.authUser, accessToken: accessToken ?? '' }
     : { user: cfg.authUser, pass: cfg.authPassword }
+}
+
+/**
+ * Whether sending offers the OAuth token. An OAuth mailbox that sends through a
+ * separate relay with its own password does not: the token belongs to the
+ * mailbox, and the relay would only answer "invalid authentication mechanism".
+ */
+export function smtpUsesOAuth(cfg: Pick<ResolvedEmailConfig, 'authKind' | 'smtpLogin'>): boolean {
+  return cfg.authKind === 'oauth2' && cfg.smtpLogin === undefined
 }
 
 /** The message an OAuth2 account gets when the mailbox has to be logged into again. */
@@ -605,6 +615,16 @@ export class EmailPool {
   }
 
   /** The token store's own errors are already actionable; never dress them as IMAP failures. */
+  /** The relay refused the login and password stored for it. */
+  private relayLoginError(cfg: ResolvedEmailConfig, error: unknown): Error {
+    return new MailError('发信服务器 ' + cfg.smtp.host + ' 拒绝了登录名 ' + (cfg.smtpLogin?.user ?? cfg.authUser) + ' 的密码，请核对账号里的发信登录名与密码（收信仍使用 OAuth 登录）（' + redactCredentials(messageOf(error, '未知错误')) + '）')
+  }
+
+  /** An OAuth mailbox sends through a relay it has no login for. */
+  private missingRelayLoginError(cfg: ResolvedEmailConfig, error: unknown): Error {
+    return new MailError('发信服务器 ' + cfg.smtp.host + ' 不接受 OAuth 登录；请在这个账号里填写该服务器的登录名（authUser）和密码，收信仍使用 OAuth 登录（' + redactCredentials(messageOf(error, '未知错误')) + '）')
+  }
+
   private oauth2ErrorOf(error: unknown): Error {
     if (error instanceof OAuth2Error) return new MailError(redactCredentials(error.message))
     if (error instanceof MailError) return error
@@ -816,7 +836,7 @@ export class EmailPool {
     }
     const attempt = async (forceToken: boolean): Promise<any> => {
       let token: string | undefined
-      if (cfg.authKind === 'oauth2') {
+      if (smtpUsesOAuth(cfg)) {
         const refreshing = getFreshAccessToken(name, cfg, { force: forceToken })
         if (signal === undefined) token = await refreshing
         else {
@@ -864,7 +884,13 @@ export class EmailPool {
       info = await attempt(false)
     } catch (error) {
       if (signal?.aborted === true) throw error
+      // A relay with its own login is a password account as far as SMTP goes:
+      // a rejected password is reported as that, not as a Microsoft sign-in.
+      if (cfg.smtpLogin) throw looksLikeAuthFailure(error) ? this.relayLoginError(cfg, error) : error
       if (cfg.authKind !== 'oauth2') throw error
+      // Offering a token to a server that is not the mailbox's provider can only
+      // fail, and signing in again would not change that.
+      if (looksLikeAuthFailure(error) && !smtpHostTakesOAuth(cfg.smtp.host)) throw this.missingRelayLoginError(cfg, error)
       // A connection that already authenticated can fail for reasons no
       // token can fix (a rejected recipient, a full mailbox). Only a credential
       // rejection is worth a second, freshly-tokened attempt — and a token

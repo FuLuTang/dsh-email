@@ -38,7 +38,13 @@ export declare function imapAuthOf(cfg: Pick<ResolvedEmailConfig, 'authUser' | '
  * Nodemailer consumes an OAuth2 token through accessToken, not pass.
  * Refresh remains owned by this plugin; no refresh credentials leave here.
  */
-export declare function smtpAuthOf(cfg: Pick<ResolvedEmailConfig, 'authUser' | 'authPassword' | 'authKind'>, accessToken?: string): SmtpAuth;
+export declare function smtpAuthOf(cfg: Pick<ResolvedEmailConfig, 'authUser' | 'authPassword' | 'authKind' | 'smtpLogin'>, accessToken?: string): SmtpAuth;
+/**
+ * Whether sending offers the OAuth token. An OAuth mailbox that sends through a
+ * separate relay with its own password does not: the token belongs to the
+ * mailbox, and the relay would only answer "invalid authentication mechanism".
+ */
+export declare function smtpUsesOAuth(cfg: Pick<ResolvedEmailConfig, 'authKind' | 'smtpLogin'>): boolean;
 /** The message an OAuth2 account gets when the mailbox has to be logged into again. */
 export declare const OAUTH2_RELOGIN_MESSAGE = "\u90AE\u7BB1\u767B\u5F55\u5931\u8D25\uFF1A\u8BF7\u5230\u8BBE\u7F6E\u9875\u91CD\u65B0\u767B\u5F55\uFF08Microsoft \u8D26\u53F7\u4F7F\u7528\u8BBE\u5907\u7801\u767B\u5F55\uFF0C\u4E0D\u4F7F\u7528\u6388\u6743\u7801\uFF09";
 /**
@@ -139,6 +145,10 @@ export declare class EmailPool {
      */
     private connectImap;
     /** The token store's own errors are already actionable; never dress them as IMAP failures. */
+    /** The relay refused the login and password stored for it. */
+    private relayLoginError;
+    /** An OAuth mailbox sends through a relay it has no login for. */
+    private missingRelayLoginError;
     private oauth2ErrorOf;
     private imapRun;
     private normalizeImapError;

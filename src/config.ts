@@ -29,6 +29,15 @@ export const OUTLOOK_PROVIDER = 'outlook'
 export const OUTLOOK_IMAP_HOST = 'outlook.office365.com'
 
 /**
+ * SMTP servers that accept the OAuth2 access token of the mailbox's own
+ * provider. Any other SMTP host reached from an OAuth2 mailbox is a separate
+ * relay (a school or company server, say): it has never heard of the token and
+ * only takes a login and password, the way Thunderbird sets up the same account.
+ */
+const OAUTH_SMTP_HOSTS = new Set(['smtp.office365.com', 'smtp-mail.outlook.com', 'outlook.office365.com', 'smtp.gmail.com'])
+export const smtpHostTakesOAuth = (host: string | undefined): boolean => OAUTH_SMTP_HOSTS.has((host ?? '').trim().toLowerCase())
+
+/**
  * The built-in client id for the device-code flow: a community registration.
  *
  * Requiring every Outlook user to register an application of their own puts a
@@ -414,6 +423,12 @@ export interface ResolvedEmailConfig {
    * unless the account pins it with an explicit `authKind`.
    */
   authKind: AuthKind
+  /**
+   * Set only for an OAuth2 mailbox whose SMTP host is a separate relay that
+   * takes a login and password. Sending then signs in with this pair while
+   * receiving keeps using the OAuth token. Absent for every other account.
+   */
+  smtpLogin?: { user: string; pass: string }
   /** Public-client id for the device-code flow (OAuth2 accounts only). */
   clientId?: string
   clientSecret?: string
@@ -940,6 +955,10 @@ function resolveAccount(
     authPassword: oauth2 ? '' : authPassword,
     password: oauth2 ? '' : password,
     authKind: oauth2 ? 'oauth2' : 'password',
+    // The relay's own login travels beside the OAuth credential, never inside
+    // it: IMAP keeps the empty password above, only SMTP reads this pair.
+    ...(oauth2 && (smtp.host ?? '').trim() !== '' && !smtpHostTakesOAuth(smtp.host) && authPassword !== ''
+      ? { smtpLogin: { user: authUser, pass: authPassword } } : {}),
     ...(clientId !== '' ? { clientId } : {}),
     ...(oauth2 ? { oauthProvider, ...(clientSecret ? { clientSecret } : {}) } : {}),
     // Every non-default method travels on the resolved account so the token

@@ -79,7 +79,7 @@ export function installEmailApplication(ctx:any,config:Config={},dependencies:Ma
   installScheduleApproval(ctx,drafts)
 }
 
-export { clampInt, defaultDownloadDir, EMAIL_PASSWORD_ENV, isOAuth2Account, OUTLOOK_OAUTH2_CLIENT_ID, OUTLOOK_PROVIDER, OWA_ATTACHMENT_BYTES, OWA_PROVIDER, parseAccountsYaml, parseServerPresets, presetNamesIn, providerNames, PROVIDER_NAMES, resolveEmailConfig, resolveEmailSettings, serializeAccountsYaml } from './config.js'
+export { clampInt, defaultDownloadDir, EMAIL_PASSWORD_ENV, isOAuth2Account, smtpHostTakesOAuth, OUTLOOK_OAUTH2_CLIENT_ID, OUTLOOK_PROVIDER, OWA_ATTACHMENT_BYTES, OWA_PROVIDER, parseAccountsYaml, parseServerPresets, presetNamesIn, providerNames, PROVIDER_NAMES, resolveEmailConfig, resolveEmailSettings, serializeAccountsYaml } from './config.js'
 export type { AuthKind, OAuthFlow, ResolvedEmailConfig } from './config.js'
 export {
   ACCESS_TOKEN_MARGIN_MS, classifyOAuthFailure, clearTokenFor, clientIdOf, DEVICE_CODE_URL, getFreshAccessToken,
@@ -89,7 +89,7 @@ export {
   TOKEN_URL, writeTokenStore,
 } from './oauth2.js'
 export type { DeviceFlowStart, OAuth2PollResult, OAuth2State, OAuth2TokenEntry, OAuth2TokenStore } from './oauth2.js'
-export { buildReplyMessage, EmailPool, extractMessageIds, imapAuthOf, looksLikeAuthFailure, MailError, messageMatchesQuery, messageOf, OAUTH2_RELOGIN_MESSAGE, redactCredentials, selectAttachmentPart, smtpAuthOf, validateAttachmentPaths } from './mail-client.js'
+export { buildReplyMessage, EmailPool, extractMessageIds, imapAuthOf, looksLikeAuthFailure, MailError, messageMatchesQuery, messageOf, OAUTH2_RELOGIN_MESSAGE, redactCredentials, selectAttachmentPart, smtpAuthOf, smtpUsesOAuth, validateAttachmentPaths } from './mail-client.js'
 export { flattenAddresses, parseRawMessage, sanitizeFilename, stripHtml, truncateText } from './parse.js'
 export { EmailSettingsSchema, SETTINGS_NAMESPACE, toEmailConfig, toSettingsBase, validateSettingsValue } from './settings.js'
 export { parseEmailDay } from './tool-contract.js'

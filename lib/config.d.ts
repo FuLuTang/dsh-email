@@ -18,6 +18,7 @@ export type ProviderRef = ProviderName | (string & {});
 export declare const OUTLOOK_PROVIDER = "outlook";
 /** The Exchange Online IMAP host. Any account dialling it is an OAuth2 account. */
 export declare const OUTLOOK_IMAP_HOST = "outlook.office365.com";
+export declare const smtpHostTakesOAuth: (host: string | undefined) => boolean;
 /**
  * The built-in client id for the device-code flow: a community registration.
  *
@@ -336,6 +337,15 @@ export interface ResolvedEmailConfig {
      * unless the account pins it with an explicit `authKind`.
      */
     authKind: AuthKind;
+    /**
+     * Set only for an OAuth2 mailbox whose SMTP host is a separate relay that
+     * takes a login and password. Sending then signs in with this pair while
+     * receiving keeps using the OAuth token. Absent for every other account.
+     */
+    smtpLogin?: {
+        user: string;
+        pass: string;
+    };
     /** Public-client id for the device-code flow (OAuth2 accounts only). */
     clientId?: string;
     clientSecret?: string;
